@@ -195,3 +195,45 @@ fn draw(item: &DRAWITEMSTRUCT) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn paints_dark_buttons_and_popup_items() {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bitmap = CreateBitmap(96, 28, 1, 32, None);
+            let previous = SelectObject(dc, bitmap.into());
+            let mut item = DRAWITEMSTRUCT {
+                CtlType: ODT_BUTTON,
+                hDC: dc,
+                rcItem: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 96,
+                    bottom: 28,
+                },
+                ..Default::default()
+            };
+            let button_drawn = draw(&item);
+            let button_fill = GetPixel(dc, 2, 2);
+            item.CtlType = ODT_MENU;
+            item.itemData = w!("Opções").as_ptr() as usize;
+            let menu_drawn = draw(&item);
+            let menu_fill = GetPixel(dc, 2, 2);
+            item.itemState = ODS_SELECTED;
+            let selected_drawn = draw(&item);
+            let selected_fill = GetPixel(dc, 2, 2);
+            SelectObject(dc, previous);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            assert!(button_drawn && menu_drawn && selected_drawn);
+            assert_eq!(button_fill, FIELD);
+            assert_eq!(menu_fill, BLACK);
+            assert_eq!(selected_fill, SELECTED);
+        }
+    }
+}

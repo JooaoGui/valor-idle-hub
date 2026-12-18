@@ -116,3 +116,33 @@ fn describe(counts: &[u64; TYPES.len()]) -> String {
         format!("{total} ({})", values.join(", "))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_zero_as_covered_but_excludes_missing_accounts() {
+        let readings = [Some([0; 6]), None, Some([2, 3, 0, 0, 1, 4]), None];
+        let summary = Summary::of(&readings);
+        assert_eq!(summary.label(), "Baús: 10 parcial (2/4)");
+        assert!(summary.details(&readings).contains("Conta 1: 0"));
+        assert!(summary.details(&readings).contains("Conta 2: indisponível"));
+        assert!(summary.details(&readings).contains("Masmorra: 4"));
+    }
+
+    #[test]
+    fn ignores_results_from_before_navigation() {
+        let reading = Reading::default();
+        let old = reading.start().unwrap();
+        reading.invalidate();
+        let current = reading.start().unwrap();
+        reading.finish(old, Some(r#""9,9,9,9,9,9""#));
+        assert_eq!(reading.counts.get(), None);
+        assert!(reading.start().is_none());
+        reading.finish(current, Some(r#""1,0,0,0,0,0""#));
+        assert_eq!(reading.counts.get(), Some([1, 0, 0, 0, 0, 0]));
+        reading.finish(reading.start().unwrap(), Some("null"));
+        assert_eq!(reading.counts.get(), None);
+    }
+}
