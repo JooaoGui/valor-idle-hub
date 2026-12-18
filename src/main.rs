@@ -2,6 +2,7 @@
 
 mod chests;
 mod layout;
+mod theme;
 mod ui;
 mod webview;
 
@@ -9,7 +10,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use windows::core::{w, Error, Result, HSTRING};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetSysColorBrush, COLOR_BTNFACE};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -83,13 +83,13 @@ fn create_window() -> Result<HWND> {
             lpszClassName: class_name,
             lpfnWndProc: Some(window_proc),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
+            hbrBackground: theme::background(),
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
             return Err(Error::from_thread());
         }
-        CreateWindowExW(
+        let window = CreateWindowExW(
             Default::default(),
             class_name,
             w!("Valor Idle Hub | 4 contas"),
@@ -102,7 +102,9 @@ fn create_window() -> Result<HWND> {
             None,
             Some(instance),
             None,
-        )
+        )?;
+        theme::caption(window);
+        Ok(window)
     }
 }
 
@@ -133,6 +135,9 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(result) = theme::message(message, wparam, lparam) {
+        return result;
+    }
     match message {
         WM_CLOSE if current_hub().is_some_and(|hub| hub.changing_route()) => LRESULT(0),
         WM_TIMER if wparam.0 == ui::CHEST_TIMER => {

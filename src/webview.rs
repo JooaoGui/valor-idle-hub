@@ -2,8 +2,9 @@ use crate::{chests, AppResult};
 use std::{env, io, path::PathBuf, rc::Rc, sync::mpsc};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
-    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2Profile2,
-    ICoreWebView2_13, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+    ICoreWebView2Profile2, ICoreWebView2_13, ICoreWebView2_8, COREWEBVIEW2_COLOR,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
 };
 use webview2_com::{
     wait_with_pump, AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler,
@@ -34,6 +35,14 @@ impl Panel {
         unsafe { environment.CreateCoreWebView2Controller(window, &completed)? };
         let controller = wait_with_pump(receiver)??
             .ok_or_else(|| io::Error::other("O WebView2 não retornou um controlador."))?;
+        if let Ok(colors) = controller.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = colors.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255,
+                    ..Default::default()
+                });
+            }
+        }
         Ok(Self(controller, Rc::default()))
     }
 

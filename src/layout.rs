@@ -3,18 +3,18 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 pub const ACCOUNT_COUNT: usize = 4;
-pub const TOOLBAR_HEIGHT: i32 = 68;
 
 pub fn panel_bounds(
     window: HWND,
     count: usize,
     columns: usize,
     focus: Option<usize>,
+    toolbar_height: i32,
 ) -> Result<[Option<RECT>; ACCOUNT_COUNT]> {
     let mut client = RECT::default();
     unsafe { GetClientRect(window, &mut client)? };
     let width = client.right;
-    let height = (client.bottom - TOOLBAR_HEIGHT).max(0);
+    let height = (client.bottom - toolbar_height).max(0);
     let mut bounds = [None; ACCOUNT_COUNT];
     if width <= 8 || height <= 4 {
         return Ok(bounds);
@@ -22,7 +22,7 @@ pub fn panel_bounds(
     if let Some(index) = focus {
         bounds[index] = Some(RECT {
             left: 4,
-            top: TOOLBAR_HEIGHT,
+            top: toolbar_height,
             right: width - 4,
             bottom: client.bottom - 4,
         });
@@ -38,9 +38,9 @@ pub fn panel_bounds(
         let row = index / columns;
         *panel = Some(RECT {
             left: width * col as i32 / columns as i32 + 4,
-            top: TOOLBAR_HEIGHT + height * row as i32 / rows as i32,
+            top: toolbar_height + height * row as i32 / rows as i32,
             right: width * (col + 1) as i32 / columns as i32 - 4,
-            bottom: TOOLBAR_HEIGHT + height * (row + 1) as i32 / rows as i32 - 4,
+            bottom: toolbar_height + height * (row + 1) as i32 / rows as i32 - 4,
         });
     }
     Ok(bounds)

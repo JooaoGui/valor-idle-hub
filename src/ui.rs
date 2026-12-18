@@ -5,13 +5,13 @@ use std::{
 };
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT};
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETMARGINS};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{
     chests,
     layout::{self, ACCOUNT_COUNT},
+    theme,
     webview::{Panel, GAME_URL},
     AppResult,
 };
@@ -147,7 +147,7 @@ impl PanelControls {
             w!("EDIT"),
             &preference.name,
             base + NAME,
-            WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         )?;
         unsafe {
             SendMessageW(name, EM_SETLIMITTEXT, Some(WPARAM(48)), None);
@@ -157,7 +157,7 @@ impl PanelControls {
             w!("EDIT"),
             "Carregando…",
             0,
-            WS_BORDER | WINDOW_STYLE((ES_READONLY | ES_AUTOHSCROLL) as u32),
+            WINDOW_STYLE((ES_READONLY | ES_AUTOHSCROLL) as u32),
         )?;
         let reload = button(window, "Recarregar", base + RELOAD)?;
         let mute = button(window, mute_label(preference.muted), base + MUTE)?;
@@ -168,7 +168,7 @@ impl PanelControls {
             w!("EDIT"),
             "",
             0,
-            WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         )?;
         unsafe {
             SendMessageW(proxy_input, EM_SETLIMITTEXT, Some(WPARAM(254)), None);
@@ -241,8 +241,8 @@ impl PanelControls {
         let left = rectangle.left;
         let top = rectangle.top;
         let width = rectangle.right - left;
-        place(self.number, left + 3, top + 5, 60, 20)?;
-        place(self.name, left + 64, top + 2, width - 66, 24)?;
+        place(self.number, left + 4, top + 5, 58, 20)?;
+        place(self.name, left + 64, top + 2, width - 64, 24)?;
         let actions = [
             (self.reload, 74),
             (self.mute, 60),
@@ -322,13 +322,22 @@ impl Hub {
             place(button, x, 5, width, 28)?;
             x += width + 4;
         }
-        place(self.chests, 4, 38, 245, 24)?;
+        let mut area = RECT::default();
+        unsafe { GetClientRect(self.window, &mut area)? };
+        let inline_summary = area.right >= x + 250;
+        let (summary_x, summary_y, toolbar_height) = if inline_summary {
+            (area.right - 249, 5, 43)
+        } else {
+            (4, 38, 68)
+        };
+        place(self.chests, summary_x, summary_y, 245, 28)?;
         let preferences = self.preferences.borrow();
         let bounds = layout::panel_bounds(
             self.window,
             preferences.count,
             preferences.columns,
             self.focus.get(),
+            toolbar_height,
         )?;
         drop(preferences);
         for (panel, bounds) in self.panels.iter().zip(bounds) {
@@ -679,7 +688,13 @@ fn zoom_label(zoom: u16) -> String {
 }
 
 fn button(parent: HWND, label: &str, id: u16) -> Result<HWND> {
-    control(parent, w!("BUTTON"), label, id, WS_TABSTOP)
+    control(
+        parent,
+        w!("BUTTON"),
+        label,
+        id,
+        WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+    )
 }
 
 fn control(parent: HWND, class: PCWSTR, label: &str, id: u16, style: WINDOW_STYLE) -> Result<HWND> {
@@ -698,13 +713,21 @@ fn control(parent: HWND, class: PCWSTR, label: &str, id: u16, style: WINDOW_STYL
             None,
             None,
         )?;
-        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let font = theme::font();
         SendMessageW(
             child,
             WM_SETFONT,
             Some(WPARAM(font.0 as usize)),
             Some(LPARAM(1)),
         );
+        if class.as_wide() == w!("EDIT").as_wide() {
+            SendMessageW(
+                child,
+                EM_SETMARGINS,
+                Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
+                Some(LPARAM(7 | (7 << 16))),
+            );
+        }
         Ok(child)
     }
 }
@@ -730,15 +753,29 @@ fn set_text(child: HWND, label: &str) -> Result<()> {
 fn select(window: HWND, anchor: HWND, entries: &[(u16, &str)]) -> Result<Option<u16>> {
     unsafe {
         let menu = CreatePopupMenu()?;
+        theme::menu_background(menu);
+        let labels: Vec<_> = entries
+            .iter()
+            .map(|(_, label)| HSTRING::from(*label))
+            .collect();
         let chosen = (|| {
-            for (id, label) in entries {
-                AppendMenuW(menu, MF_STRING, usize::from(*id), &HSTRING::from(*label))?;
+            for (index, ((id, _), label)) in entries.iter().zip(&labels).enumerate() {
+                let item = MENUITEMINFOW {
+                    cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_DATA | MIIM_STRING,
+                    fType: MFT_OWNERDRAW,
+                    wID: u32::from(*id),
+                    dwItemData: label.as_ptr() as usize,
+                    dwTypeData: windows::core::PWSTR(label.as_ptr().cast_mut()),
+                    ..Default::default()
+                };
+                InsertMenuItemW(menu, index as u32, true, &item)?;
             }
             let mut bounds = RECT::default();
             GetWindowRect(anchor, &mut bounds)?;
             let id = TrackPopupMenu(
                 menu,
-                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                TPM_LEFTALIGN | TPM_RETURNCMD,
                 bounds.left,
                 bounds.bottom,
                 None,
