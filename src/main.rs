@@ -14,9 +14,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
     MessageBoxW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, WM_COMMAND,
-    WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, WM_CLOSE,
+    WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WNDCLASSW,
+    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -130,6 +130,7 @@ extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_CLOSE if current_hub().is_some_and(|hub| hub.changing_route()) => LRESULT(0),
         WM_SIZE | WM_MOVE => {
             if message != WM_SIZE || wparam.0 != SIZE_MINIMIZED as usize {
                 if let Some(hub) = current_hub() {

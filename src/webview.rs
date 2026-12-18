@@ -2,17 +2,19 @@ use crate::AppResult;
 use std::{env, io, path::PathBuf, sync::mpsc};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
-    ICoreWebView2Environment, ICoreWebView2Profile2, ICoreWebView2_13, ICoreWebView2_8,
-    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2Profile2,
+    ICoreWebView2_13, ICoreWebView2_8, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
 };
 use webview2_com::{
     wait_with_pump, AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler,
-    CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
+    CoTaskMemPWSTR, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, Interface, Result, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::Com::CoWaitForMultipleHandles;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
 
 pub const GAME_URL: &str = "https://valoridle.com.br/";
@@ -20,8 +22,8 @@ pub const GAME_URL: &str = "https://valoridle.com.br/";
 pub struct Panel(ICoreWebView2Controller);
 
 impl Panel {
-    pub fn open(window: HWND, account: usize) -> AppResult<Self> {
-        let environment = create_environment(account)?;
+    pub fn open(window: HWND, account: usize, proxy: Option<&str>) -> AppResult<Self> {
+        let environment = create_environment(account, proxy)?;
         let (sender, receiver) = mpsc::channel();
         let completed = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |status, controller| {
@@ -33,6 +35,19 @@ impl Panel {
         let controller = wait_with_pump(receiver)??
             .ok_or_else(|| io::Error::other("O WebView2 não retornou um controlador."))?;
         Ok(Self(controller))
+    }
+
+    pub fn close_for_route_change(self) -> Result<()> {
+        let mut pid = 0;
+        unsafe {
+            self.0.CoreWebView2()?.BrowserProcessId(&mut pid)?;
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid)?;
+            drop(self);
+            // A pasta permanece vinculada às opções antigas até o processo sair.
+            let result = CoWaitForMultipleHandles(0, 8000, &[process]);
+            let _ = CloseHandle(process);
+            result.map(|_| ())
+        }
     }
 
     pub fn show(&self, bounds: Option<RECT>) -> Result<()> {
@@ -195,7 +210,7 @@ pub fn data_root() -> AppResult<PathBuf> {
     Ok(PathBuf::from(local_data).join("ValorIdleHub"))
 }
 
-fn create_environment(account: usize) -> AppResult<ICoreWebView2Environment> {
+fn create_environment(account: usize, proxy: Option<&str>) -> AppResult<ICoreWebView2Environment> {
     let profile_dir = data_root()?.join(format!("conta-{account}"));
     std::fs::create_dir_all(&profile_dir)?;
     let profile_dir = HSTRING::from(profile_dir.as_os_str());
@@ -206,8 +221,19 @@ fn create_environment(account: usize) -> AppResult<ICoreWebView2Environment> {
             Ok(())
         },
     ));
+    let options = CoreWebView2EnvironmentOptions::default();
+    let arguments = match proxy {
+        Some(proxy) => format!("--proxy-server={proxy}"),
+        None => "--no-proxy-server".into(),
+    };
     unsafe {
-        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile_dir, None, &completed)?;
+        options.set_additional_browser_arguments(arguments);
+        CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            &profile_dir,
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &completed,
+        )?;
     }
     let environment = wait_with_pump(receiver)??
         .ok_or_else(|| io::Error::other("O runtime WebView2 não retornou um ambiente."))?;

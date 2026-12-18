@@ -1,12 +1,12 @@
 use std::{
     cell::{Cell, RefCell},
-    fs,
+    fs, io,
     path::PathBuf,
 };
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT};
-use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
+use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{
@@ -31,6 +31,7 @@ const RELOAD: u16 = 1;
 const MUTE: u16 = 2;
 const FOCUS: u16 = 3;
 const OPTIONS: u16 = 4;
+const APPLY_PROXY: u16 = 5;
 
 struct Preference {
     name: String,
@@ -114,7 +115,9 @@ impl Preferences {
 }
 
 struct PanelControls {
-    panel: Panel,
+    panel: RefCell<Option<Panel>>,
+    proxy: RefCell<Option<String>>,
+    editing_proxy: Cell<bool>,
     number: HWND,
     name: HWND,
     address: HWND,
@@ -122,6 +125,8 @@ struct PanelControls {
     mute: HWND,
     focus: HWND,
     options: HWND,
+    proxy_input: HWND,
+    apply_proxy: HWND,
 }
 
 impl PanelControls {
@@ -155,13 +160,27 @@ impl PanelControls {
         let mute = button(window, mute_label(preference.muted), base + MUTE)?;
         let focus = button(window, "Foco", base + FOCUS)?;
         let options = button(window, &zoom_label(preference.zoom), base + OPTIONS)?;
-        let panel = Panel::open(window, index + 1)?;
-        panel.observe(window, address)?;
-        panel.set_zoom(preference.zoom)?;
-        panel.set_muted(preference.muted)?;
-        panel.game()?;
-        Ok(Self {
-            panel,
+        let proxy_input = control(
+            window,
+            w!("EDIT"),
+            "",
+            0,
+            WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        )?;
+        unsafe {
+            SendMessageW(proxy_input, EM_SETLIMITTEXT, Some(WPARAM(254)), None);
+            SendMessageW(
+                proxy_input,
+                EM_SETCUEBANNER,
+                Some(WPARAM(1)),
+                Some(LPARAM(w!("Proxy: servidor:porta").as_ptr() as isize)),
+            );
+        }
+        let apply_proxy = button(window, "Aplicar proxy", base + APPLY_PROXY)?;
+        let pane = Self {
+            panel: RefCell::new(None),
+            proxy: RefCell::new(None),
+            editing_proxy: Cell::new(false),
             number,
             name,
             address,
@@ -169,7 +188,32 @@ impl PanelControls {
             mute,
             focus,
             options,
-        })
+            proxy_input,
+            apply_proxy,
+        };
+        pane.open_panel(window, index, preference.zoom, preference.muted, None)?;
+        Ok(pane)
+    }
+
+    fn open_panel(
+        &self,
+        window: HWND,
+        index: usize,
+        zoom: u16,
+        muted: bool,
+        proxy: Option<&str>,
+    ) -> AppResult<()> {
+        let panel = Panel::open(window, index + 1, proxy)?;
+        panel.observe(window, self.address)?;
+        panel.set_zoom(zoom)?;
+        panel.set_muted(muted)?;
+        panel.game()?;
+        self.panel.replace(Some(panel));
+        Ok(())
+    }
+
+    fn with_panel(&self, action: impl FnOnce(&Panel) -> Result<()>) -> Result<()> {
+        self.panel.borrow().as_ref().map_or(Ok(()), action)
     }
 
     fn arrange(&self, bounds: Option<RECT>) -> Result<()> {
@@ -182,12 +226,14 @@ impl PanelControls {
                 self.mute,
                 self.focus,
                 self.options,
+                self.proxy_input,
+                self.apply_proxy,
             ] {
                 unsafe {
                     let _ = ShowWindow(child, SW_HIDE);
                 }
             }
-            return self.panel.show(None);
+            return self.with_panel(|panel| panel.show(None));
         };
         let left = rectangle.left;
         let top = rectangle.top;
@@ -208,8 +254,19 @@ impl PanelControls {
             place(button, x, top + 29, width, 25)?;
             x += width + 3;
         }
-        rectangle.top = (top + 57).min(rectangle.bottom);
-        self.panel.show(Some(rectangle))
+        let header_height = if self.editing_proxy.get() {
+            place(self.proxy_input, left, top + 57, width - 102, 24)?;
+            place(self.apply_proxy, left + width - 98, top + 57, 98, 24)?;
+            85
+        } else {
+            unsafe {
+                let _ = ShowWindow(self.proxy_input, SW_HIDE);
+                let _ = ShowWindow(self.apply_proxy, SW_HIDE);
+            }
+            57
+        };
+        rectangle.top = (top + header_height).min(rectangle.bottom);
+        self.with_panel(|panel| panel.show(Some(rectangle)))
     }
 }
 
@@ -219,6 +276,7 @@ pub struct Hub {
     panels: Vec<PanelControls>,
     preferences: RefCell<Preferences>,
     focus: Cell<Option<usize>>,
+    changing_route: Cell<bool>,
 }
 
 impl Hub {
@@ -246,6 +304,7 @@ impl Hub {
             panels,
             preferences: RefCell::new(preferences),
             focus: Cell::new(None),
+            changing_route: Cell::new(false),
         };
         hub.update_toolbar()?;
         Ok(hub)
@@ -275,12 +334,19 @@ impl Hub {
         self.focus.get().is_some()
     }
 
+    pub fn changing_route(&self) -> bool {
+        self.changing_route.get()
+    }
+
     pub fn exit_focus(&self) -> Result<()> {
         self.focus.set(None);
         self.arrange()
     }
 
     pub fn command(&self, id: u16, notification: u16) -> AppResult<()> {
+        if self.changing_route() {
+            return Ok(());
+        }
         if id >= ACCOUNT_START {
             let local = id - ACCOUNT_START;
             let index = (local / ACCOUNT_STEP) as usize;
@@ -340,7 +406,7 @@ impl Hub {
                 self.preferences.borrow().save()?;
                 self.update_toolbar()?;
             }
-            GAME => self.panels[self.focus.get().unwrap_or(0)].panel.game()?,
+            GAME => self.panels[self.focus.get().unwrap_or(0)].with_panel(Panel::game)?,
             _ => {}
         }
         Ok(())
@@ -363,7 +429,13 @@ impl Hub {
             return Ok(());
         }
         match action {
-            RELOAD => pane.panel.reload()?,
+            RELOAD => pane.with_panel(Panel::reload)?,
+            APPLY_PROXY => {
+                let mut buffer = [0u16; 255];
+                let length = unsafe { GetWindowTextW(pane.proxy_input, &mut buffer) } as usize;
+                let input = String::from_utf16_lossy(&buffer[..length]);
+                self.change_route(index, Some(parse_proxy(&input)?))?;
+            }
             MUTE => {
                 let muted = !self.preferences.borrow().accounts[index].muted;
                 self.mute_account(index, muted)?;
@@ -376,6 +448,10 @@ impl Hub {
                 self.arrange()?;
             }
             OPTIONS => {
+                let route = match pane.proxy.borrow().as_deref() {
+                    Some(proxy) => format!("Proxy/IP ativo: {proxy}…"),
+                    None => "Proxy/IP (conexão direta)…".into(),
+                };
                 let selected = select(
                     self.window,
                     pane.options,
@@ -387,10 +463,12 @@ impl Hub {
                         (5, "Restaurar zoom"),
                         (6, "Limpar sessão…"),
                         (7, "Voltar ao Valor Idle"),
+                        (8, &route),
+                        (9, "IP local (conexão direta)"),
                     ],
                 )?;
                 match selected {
-                    Some(1 | 2) => pane.panel.history(selected == Some(2))?,
+                    Some(1 | 2) => pane.with_panel(|panel| panel.history(selected == Some(2)))?,
                     Some(3..=5) => {
                         let mut preferences = self.preferences.borrow_mut();
                         let account = &mut preferences.accounts[index];
@@ -399,7 +477,7 @@ impl Hub {
                             Some(4) => (account.zoom + 10).min(200),
                             _ => 100,
                         };
-                        pane.panel.set_zoom(zoom)?;
+                        pane.with_panel(|panel| panel.set_zoom(zoom))?;
                         account.zoom = zoom;
                         set_text(pane.options, &zoom_label(zoom))?;
                         preferences.save()?;
@@ -418,10 +496,16 @@ impl Hub {
                             )
                         } == IDYES
                         {
-                            pane.panel.clear_session(pane.address)?;
+                            pane.with_panel(|panel| panel.clear_session(pane.address))?;
                         }
                     }
-                    Some(7) => pane.panel.game()?,
+                    Some(7) => pane.with_panel(Panel::game)?,
+                    Some(8) => {
+                        let editing = !pane.editing_proxy.get();
+                        pane.editing_proxy.set(editing);
+                        self.arrange()?;
+                    }
+                    Some(9) => self.change_route(index, None)?,
                     _ => {}
                 }
             }
@@ -430,8 +514,52 @@ impl Hub {
         Ok(())
     }
 
+    fn change_route(&self, index: usize, proxy: Option<String>) -> AppResult<()> {
+        let pane = &self.panels[index];
+        let previous = pane.proxy.borrow().clone();
+        if pane.panel.borrow().is_some() && previous == proxy {
+            pane.editing_proxy.set(false);
+            return Ok(self.arrange()?);
+        }
+        let (zoom, muted) = {
+            let preferences = self.preferences.borrow();
+            let account = &preferences.accounts[index];
+            (account.zoom, account.muted)
+        };
+        set_text(pane.address, "Alterando rota…")?;
+        self.changing_route.set(true);
+        let old_panel = pane.panel.take();
+        let result = (|| -> AppResult<()> {
+            if let Some(panel) = old_panel {
+                panel.close_for_route_change()?;
+            }
+            pane.open_panel(self.window, index, zoom, muted, proxy.as_deref())
+        })();
+        let result = match result {
+            Ok(()) => {
+                pane.proxy.replace(proxy);
+                pane.editing_proxy.set(false);
+                Ok(())
+            }
+            Err(error) => {
+                let restore = pane.open_panel(self.window, index, zoom, muted, previous.as_deref());
+                let message = match restore {
+                    Ok(()) => format!("Conta {}: falha ao trocar a rota ({error}). Rota anterior restaurada.", index + 1),
+                    Err(restore_error) => format!("Conta {}: falha ao trocar a rota ({error}) e restaurar a anterior ({restore_error}). Tente aplicar a rota novamente no menu.", index + 1),
+                };
+                Err(io::Error::other(message).into())
+            }
+        };
+        self.changing_route.set(false);
+        if pane.panel.borrow().is_none() {
+            set_text(pane.address, "Falha ao abrir painel")?;
+        }
+        self.arrange()?;
+        result
+    }
+
     fn mute_account(&self, index: usize, muted: bool) -> Result<()> {
-        self.panels[index].panel.set_muted(muted)?;
+        self.panels[index].with_panel(|panel| panel.set_muted(muted))?;
         self.preferences.borrow_mut().accounts[index].muted = muted;
         set_text(self.panels[index].mute, mute_label(muted))
     }
@@ -453,6 +581,45 @@ impl Hub {
             },
         )
     }
+}
+
+fn parse_proxy(input: &str) -> io::Result<String> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Informe servidor:porta ou http://, https:// ou socks5:// seguido de servidor:porta, sem credenciais.",
+        )
+    };
+    let (scheme, address) = input
+        .trim()
+        .split_once("://")
+        .unwrap_or(("http", input.trim()));
+    let (host, port) = address.rsplit_once(':').ok_or_else(invalid)?;
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(invalid)?;
+    let valid_host = if let Some(ipv6) = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+    {
+        ipv6.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        host.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    };
+    if !valid_host || !matches!(scheme, "http" | "https" | "socks5") {
+        return Err(invalid());
+    }
+    Ok(format!("{scheme}://{host}:{port}"))
 }
 
 fn mute_label(muted: bool) -> &'static str {
