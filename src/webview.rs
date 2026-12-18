@@ -5,17 +5,16 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use webview2_com::{
     wait_with_pump, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler,
 };
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SetWindowTextW};
 
 pub struct Panel(ICoreWebView2Controller);
 
 impl Panel {
-    pub fn open(window: HWND) -> AppResult<Self> {
-        let environment = create_environment()?;
+    pub fn open(window: HWND, account: usize) -> AppResult<Self> {
+        let environment = create_environment(account)?;
         let (sender, receiver) = mpsc::channel();
         let completed = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |status, controller| {
@@ -28,37 +27,19 @@ impl Panel {
             .ok_or_else(|| io::Error::other("O WebView2 não retornou um controlador."))?;
         let panel = Self(controller);
 
-        fit_controller(&panel.0, window)?;
         unsafe {
             panel.0.SetIsVisible(true)?;
             let webview = panel.0.CoreWebView2()?;
-            let navigation = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    let mut success = Default::default();
-                    args.IsSuccess(&mut success)?;
-                    if success.as_bool() {
-                        SetWindowTextW(window, w!("Valor Idle Hub | Conta 1"))?;
-                    } else {
-                        let mut status = Default::default();
-                        args.WebErrorStatus(&mut status)?;
-                        let title = HSTRING::from(format!(
-                            "Valor Idle Hub | Conta 1 | Falha de navegação ({})",
-                            status.0
-                        ));
-                        SetWindowTextW(window, &title)?;
-                    }
-                }
-                Ok(())
-            }));
-            let mut token = 0;
-            webview.add_NavigationCompleted(&navigation, &mut token)?;
             webview.Navigate(w!("https://valoridle.com.br/"))?;
         }
         Ok(panel)
     }
 
-    pub fn controller(&self) -> ICoreWebView2Controller {
-        self.0.clone()
+    pub fn set_bounds(&self, bounds: RECT) -> Result<()> {
+        unsafe {
+            self.0.SetBounds(bounds)?;
+            self.0.NotifyParentWindowPositionChanged()
+        }
     }
 }
 
@@ -70,12 +51,12 @@ impl Drop for Panel {
     }
 }
 
-fn create_environment() -> AppResult<ICoreWebView2Environment> {
+fn create_environment(account: usize) -> AppResult<ICoreWebView2Environment> {
     let local_data = env::var_os("LOCALAPPDATA")
         .ok_or_else(|| io::Error::other("A variável LOCALAPPDATA não está definida."))?;
     let profile_dir = PathBuf::from(local_data)
         .join("ValorIdleHub")
-        .join("conta-1");
+        .join(format!("conta-{account}"));
     std::fs::create_dir_all(&profile_dir)?;
     let profile_dir = HSTRING::from(profile_dir.as_os_str());
     let (sender, receiver) = mpsc::channel();
@@ -91,13 +72,4 @@ fn create_environment() -> AppResult<ICoreWebView2Environment> {
     let environment = wait_with_pump(receiver)??
         .ok_or_else(|| io::Error::other("O runtime WebView2 não retornou um ambiente."))?;
     Ok(environment)
-}
-
-pub fn fit_controller(controller: &ICoreWebView2Controller, window: HWND) -> Result<()> {
-    let mut bounds = RECT::default();
-    unsafe {
-        GetClientRect(window, &mut bounds)?;
-        controller.SetBounds(bounds)?;
-        controller.NotifyParentWindowPositionChanged()
-    }
 }

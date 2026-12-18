@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
 
+mod layout;
 mod webview;
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use windows::core::{w, Error, Result, HSTRING};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -10,14 +12,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
     MessageBoxW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MB_ICONERROR, MSG, SW_SHOW, WM_DESTROY, WM_MOVE, WM_SIZE, WNDCLASSW,
+    IDC_ARROW, MB_ICONERROR, MSG, SW_SHOWMAXIMIZED, WM_DESTROY, WM_MOVE, WM_SIZE, WNDCLASSW,
     WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 thread_local! {
-    static PANEL: RefCell<Option<webview::Panel>> = const { RefCell::new(None) };
+    static PANELS: RefCell<Option<Rc<[webview::Panel]>>> = const { RefCell::new(None) };
 }
 
 fn main() {
@@ -40,10 +42,13 @@ fn run() -> AppResult<()> {
 fn run_window() -> AppResult<()> {
     let window = create_window()?;
     let result = (|| -> AppResult<()> {
-        let panel = webview::Panel::open(window)?;
-        let _ = PANEL.with(|current| current.replace(Some(panel)));
+        let panels = (1..=layout::ACCOUNT_COUNT)
+            .map(|account| webview::Panel::open(window, account))
+            .collect::<AppResult<Vec<_>>>()?;
+        layout::arrange(window, &panels)?;
+        let _ = PANELS.with(|current| current.replace(Some(Rc::from(panels))));
         unsafe {
-            let _ = ShowWindow(window, SW_SHOW);
+            let _ = ShowWindow(window, SW_SHOWMAXIMIZED);
         }
         message_loop()?;
         Ok(())
@@ -73,7 +78,7 @@ fn create_window() -> Result<HWND> {
         CreateWindowExW(
             Default::default(),
             class_name,
-            w!("Valor Idle Hub | Conta 1 | Carregando"),
+            w!("Valor Idle Hub | 4 contas"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -111,15 +116,13 @@ extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_SIZE | WM_MOVE => {
-            let controller =
-                PANEL.with(|current| current.borrow().as_ref().map(webview::Panel::controller));
-            if let Some(controller) = controller {
-                let _ = webview::fit_controller(&controller, window);
+            if let Some(panels) = PANELS.with(|current| current.borrow().clone()) {
+                let _ = layout::arrange(window, &panels);
             }
             LRESULT(0)
         }
         WM_DESTROY => {
-            drop(PANEL.with(|current| current.take()));
+            drop(PANELS.with(|current| current.take()));
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
