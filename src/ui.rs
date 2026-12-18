@@ -10,12 +10,14 @@ use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{
+    chests,
     layout::{self, ACCOUNT_COUNT},
     webview::{Panel, GAME_URL},
     AppResult,
 };
 
 pub const EXIT_FOCUS: u32 = WM_APP + 1;
+pub const CHEST_TIMER: usize = 1;
 const FEWER: u16 = 10;
 const MORE: u16 = 11;
 const ONE: u16 = 12;
@@ -24,6 +26,7 @@ const FOUR: u16 = 14;
 const COLUMNS: u16 = 15;
 const MUTE_ALL: u16 = 16;
 const GAME: u16 = 17;
+const CHEST_SUMMARY: u16 = 18;
 const ACCOUNT_START: u16 = 100;
 const ACCOUNT_STEP: u16 = 10;
 const NAME: u16 = 0;
@@ -273,6 +276,7 @@ impl PanelControls {
 pub struct Hub {
     window: HWND,
     toolbar: [(HWND, i32); 8],
+    chests: HWND,
     panels: Vec<PanelControls>,
     preferences: RefCell<Preferences>,
     focus: Cell<Option<usize>>,
@@ -301,12 +305,14 @@ impl Hub {
         let hub = Self {
             window,
             toolbar,
+            chests: button(window, "Baús: indisponível", CHEST_SUMMARY)?,
             panels,
             preferences: RefCell::new(preferences),
             focus: Cell::new(None),
             changing_route: Cell::new(false),
         };
         hub.update_toolbar()?;
+        hub.update_chest_summary()?;
         Ok(hub)
     }
 
@@ -316,6 +322,7 @@ impl Hub {
             place(button, x, 5, width, 28)?;
             x += width + 4;
         }
+        place(self.chests, 4, 38, 245, 24)?;
         let preferences = self.preferences.borrow();
         let bounds = layout::panel_bounds(
             self.window,
@@ -336,6 +343,29 @@ impl Hub {
 
     pub fn changing_route(&self) -> bool {
         self.changing_route.get()
+    }
+
+    fn chest_readings(&self) -> Vec<Option<chests::Counts>> {
+        self.panels
+            .iter()
+            .take(self.preferences.borrow().count)
+            .map(|pane| pane.panel.borrow().as_ref().and_then(Panel::chest_counts))
+            .collect()
+    }
+
+    fn update_chest_summary(&self) -> Result<()> {
+        set_text(
+            self.chests,
+            &chests::Summary::of(&self.chest_readings()).label(),
+        )
+    }
+
+    pub fn refresh_chests(&self) {
+        let count = self.preferences.borrow().count;
+        for pane in self.panels.iter().take(count) {
+            let _ = pane.with_panel(Panel::read_chests);
+        }
+        let _ = self.update_chest_summary();
     }
 
     pub fn exit_focus(&self) -> Result<()> {
@@ -371,6 +401,7 @@ impl Hub {
                 preferences.save()?;
                 drop(preferences);
                 self.exit_focus()?;
+                self.update_chest_summary()?;
             }
             COLUMNS => {
                 let anchor = self.toolbar[5].0;
@@ -407,6 +438,18 @@ impl Hub {
                 self.update_toolbar()?;
             }
             GAME => self.panels[self.focus.get().unwrap_or(0)].with_panel(Panel::game)?,
+            CHEST_SUMMARY => {
+                let readings = self.chest_readings();
+                let details = HSTRING::from(chests::Summary::of(&readings).details(&readings));
+                unsafe {
+                    MessageBoxW(
+                        Some(self.window),
+                        &details,
+                        w!("Baús do Valor Idle"),
+                        MB_ICONINFORMATION,
+                    );
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -555,6 +598,7 @@ impl Hub {
             set_text(pane.address, "Falha ao abrir painel")?;
         }
         self.arrange()?;
+        self.update_chest_summary()?;
         result
     }
 

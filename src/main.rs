@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod chests;
 mod layout;
 mod ui;
 mod webview;
@@ -13,10 +14,10 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTME
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
-    MessageBoxW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WNDCLASSW,
-    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    MessageBoxW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage,
+    CW_USEDEFAULT, IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WM_TIMER,
+    WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -55,6 +56,9 @@ fn run_window() -> AppResult<()> {
     let result = (|| -> AppResult<()> {
         let hub = Rc::new(ui::Hub::open(window)?);
         hub.arrange()?;
+        if unsafe { SetTimer(Some(window), ui::CHEST_TIMER, 2500, None) } == 0 {
+            return Err(Error::from_thread().into());
+        }
         let _ = HUB.with(|current| current.replace(Some(hub)));
         unsafe {
             let _ = ShowWindow(window, SW_SHOWMAXIMIZED);
@@ -131,6 +135,12 @@ extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_CLOSE if current_hub().is_some_and(|hub| hub.changing_route()) => LRESULT(0),
+        WM_TIMER if wparam.0 == ui::CHEST_TIMER => {
+            if let Some(hub) = current_hub() {
+                hub.refresh_chests();
+            }
+            LRESULT(0)
+        }
         WM_SIZE | WM_MOVE => {
             if message != WM_SIZE || wparam.0 != SIZE_MINIMIZED as usize {
                 if let Some(hub) = current_hub() {

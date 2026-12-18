@@ -1,5 +1,5 @@
-use crate::AppResult;
-use std::{env, io, path::PathBuf, sync::mpsc};
+use crate::{chests, AppResult};
+use std::{env, io, path::PathBuf, rc::Rc, sync::mpsc};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
     ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2Profile2,
@@ -8,8 +8,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::{
     wait_with_pump, AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler,
     CoTaskMemPWSTR, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, SourceChangedEventHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, SourceChangedEventHandler,
 };
 use windows::core::{w, Interface, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
 
 pub const GAME_URL: &str = "https://valoridle.com.br/";
 
-pub struct Panel(ICoreWebView2Controller);
+pub struct Panel(ICoreWebView2Controller, Rc<chests::Reading>);
 
 impl Panel {
     pub fn open(window: HWND, account: usize, proxy: Option<&str>) -> AppResult<Self> {
@@ -34,7 +34,7 @@ impl Panel {
         unsafe { environment.CreateCoreWebView2Controller(window, &completed)? };
         let controller = wait_with_pump(receiver)??
             .ok_or_else(|| io::Error::other("O WebView2 não retornou um controlador."))?;
-        Ok(Self(controller))
+        Ok(Self(controller, Rc::default()))
     }
 
     pub fn close_for_route_change(self) -> Result<()> {
@@ -65,8 +65,10 @@ impl Panel {
             let webview = self.0.CoreWebView2()?;
             webview.Settings()?.SetIsZoomControlEnabled(false)?;
             let mut token = 0;
+            let reading = Rc::clone(&self.1);
             webview.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                    reading.invalidate();
                     SetWindowTextW(address, w!("Carregando…"))
                 })),
                 &mut token,
@@ -129,6 +131,36 @@ impl Panel {
         }
     }
 
+    pub fn chest_counts(&self) -> Option<chests::Counts> {
+        self.1.counts.get()
+    }
+
+    pub fn read_chests(&self) -> Result<()> {
+        let webview = unsafe { self.0.CoreWebView2()? };
+        let mut source = PWSTR::null();
+        unsafe { webview.Source(&mut source)? };
+        if !CoTaskMemPWSTR::from(source)
+            .to_string()
+            .starts_with(GAME_URL)
+        {
+            self.1.invalidate();
+            return Ok(());
+        }
+        let Some(generation) = self.1.start() else {
+            return Ok(());
+        };
+        let reading = Rc::clone(&self.1);
+        let completed = ExecuteScriptCompletedHandler::create(Box::new(move |status, value| {
+            reading.finish(generation, status.is_ok().then_some(value.as_str()));
+            Ok(())
+        }));
+        let result = unsafe { webview.ExecuteScript(&HSTRING::from(chests::SCRIPT), &completed) };
+        if result.is_err() {
+            self.1.finish(generation, None);
+        }
+        result
+    }
+
     pub fn game(&self) -> Result<()> {
         unsafe { self.0.CoreWebView2()?.Navigate(&HSTRING::from(GAME_URL)) }
     }
@@ -170,6 +202,7 @@ impl Panel {
     }
 
     pub fn clear_session(&self, address: HWND) -> Result<()> {
+        self.1.invalidate();
         unsafe {
             let webview = self.0.CoreWebView2()?;
             let profile = webview.cast::<ICoreWebView2_13>()?.Profile()?;

@@ -3,7 +3,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 pub const ACCOUNT_COUNT: usize = 4;
-pub const TOOLBAR_HEIGHT: i32 = 40;
+pub const TOOLBAR_HEIGHT: i32 = 68;
 
 pub fn panel_bounds(
     window: HWND,
