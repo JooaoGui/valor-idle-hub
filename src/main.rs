@@ -1,25 +1,36 @@
 #![windows_subsystem = "windows"]
 
 mod layout;
+mod ui;
 mod webview;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::core::{w, Error, Result, HSTRING};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetSysColorBrush, COLOR_BTNFACE};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
     MessageBoxW, PostQuitMessage, RegisterClassW, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MB_ICONERROR, MSG, SW_SHOWMAXIMIZED, WM_DESTROY, WM_MOVE, WM_SIZE, WNDCLASSW,
-    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED, WM_COMMAND,
+    WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN,
+    WS_OVERLAPPEDWINDOW,
 };
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 thread_local! {
-    static PANELS: RefCell<Option<Rc<[webview::Panel]>>> = const { RefCell::new(None) };
+    static HUB: RefCell<Option<Rc<ui::Hub>>> = const { RefCell::new(None) };
+}
+
+fn current_hub() -> Option<Rc<ui::Hub>> {
+    HUB.with(|current| current.borrow().clone())
+}
+
+fn is_focused() -> bool {
+    current_hub().is_some_and(|hub| hub.is_focused())
 }
 
 fn main() {
@@ -42,11 +53,9 @@ fn run() -> AppResult<()> {
 fn run_window() -> AppResult<()> {
     let window = create_window()?;
     let result = (|| -> AppResult<()> {
-        let panels = (1..=layout::ACCOUNT_COUNT)
-            .map(|account| webview::Panel::open(window, account))
-            .collect::<AppResult<Vec<_>>>()?;
-        layout::arrange(window, &panels)?;
-        let _ = PANELS.with(|current| current.replace(Some(Rc::from(panels))));
+        let hub = Rc::new(ui::Hub::open(window)?);
+        hub.arrange()?;
+        let _ = HUB.with(|current| current.replace(Some(hub)));
         unsafe {
             let _ = ShowWindow(window, SW_SHOWMAXIMIZED);
         }
@@ -70,6 +79,7 @@ fn create_window() -> Result<HWND> {
             lpszClassName: class_name,
             lpfnWndProc: Some(window_proc),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             ..Default::default()
         };
         if RegisterClassW(&class) == 0 {
@@ -99,6 +109,11 @@ fn message_loop() -> Result<()> {
             match GetMessageW(&mut message, None, 0, 0).0 {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
+                _ if message.message == WM_KEYDOWN && message.wParam.0 == 0x1b && is_focused() => {
+                    if let Some(hub) = current_hub() {
+                        let _ = hub.exit_focus();
+                    }
+                }
                 _ => {
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
@@ -116,13 +131,38 @@ extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         WM_SIZE | WM_MOVE => {
-            if let Some(panels) = PANELS.with(|current| current.borrow().clone()) {
-                let _ = layout::arrange(window, &panels);
+            if message != WM_SIZE || wparam.0 != SIZE_MINIMIZED as usize {
+                if let Some(hub) = current_hub() {
+                    let _ = hub.arrange();
+                }
             }
             LRESULT(0)
         }
+        WM_COMMAND => {
+            if let Some(hub) = current_hub() {
+                if let Err(error) = hub.command(wparam.0 as u16, (wparam.0 >> 16) as u16) {
+                    let message = HSTRING::from(error.to_string());
+                    unsafe {
+                        MessageBoxW(Some(window), &message, w!("Valor Idle Hub"), MB_ICONERROR);
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        ui::EXIT_FOCUS => {
+            if let Some(hub) = current_hub() {
+                let _ = hub.exit_focus();
+            }
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+            info.ptMinTrackSize.x = 680;
+            info.ptMinTrackSize.y = 540;
+            LRESULT(0)
+        }
         WM_DESTROY => {
-            drop(PANELS.with(|current| current.take()));
+            drop(HUB.with(|current| current.take()));
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }

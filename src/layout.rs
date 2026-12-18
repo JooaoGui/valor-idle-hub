@@ -2,26 +2,46 @@ use windows::core::Result;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-use crate::webview::Panel;
-
 pub const ACCOUNT_COUNT: usize = 4;
+pub const TOOLBAR_HEIGHT: i32 = 40;
 
-pub fn arrange(window: HWND, panels: &[Panel]) -> Result<()> {
+pub fn panel_bounds(
+    window: HWND,
+    count: usize,
+    columns: usize,
+    focus: Option<usize>,
+) -> Result<[Option<RECT>; ACCOUNT_COUNT]> {
     let mut client = RECT::default();
     unsafe { GetClientRect(window, &mut client)? };
-    let middle_x = client.right / 2;
-    let middle_y = client.bottom / 2;
-    let columns = [0, middle_x, client.right];
-    let rows = [0, middle_y, client.bottom];
-    for (index, panel) in panels.iter().enumerate() {
-        let col = index % 2;
-        let row = index / 2;
-        panel.set_bounds(RECT {
-            left: columns[col],
-            top: rows[row],
-            right: columns[col + 1],
-            bottom: rows[row + 1],
-        })?;
+    let width = client.right;
+    let height = (client.bottom - TOOLBAR_HEIGHT).max(0);
+    let mut bounds = [None; ACCOUNT_COUNT];
+    if width <= 8 || height <= 4 {
+        return Ok(bounds);
     }
-    Ok(())
+    if let Some(index) = focus {
+        bounds[index] = Some(RECT {
+            left: 4,
+            top: TOOLBAR_HEIGHT,
+            right: width - 4,
+            bottom: client.bottom - 4,
+        });
+        return Ok(bounds);
+    }
+    let automatic = if width >= 800 { 2 } else { 1 };
+    let available = (width / 330).max(1) as usize;
+    let columns = if columns == 0 { automatic } else { columns };
+    let columns = columns.min(available).min(count);
+    let rows = count.div_ceil(columns);
+    for (index, panel) in bounds.iter_mut().take(count).enumerate() {
+        let col = index % columns;
+        let row = index / columns;
+        *panel = Some(RECT {
+            left: width * col as i32 / columns as i32 + 4,
+            top: TOOLBAR_HEIGHT + height * row as i32 / rows as i32,
+            right: width * (col + 1) as i32 / columns as i32 - 4,
+            bottom: TOOLBAR_HEIGHT + height * (row + 1) as i32 / rows as i32 - 4,
+        });
+    }
+    Ok(bounds)
 }

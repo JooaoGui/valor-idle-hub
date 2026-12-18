@@ -1,14 +1,21 @@
 use crate::AppResult;
 use std::{env, io, path::PathBuf, sync::mpsc};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller, ICoreWebView2Environment,
+    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
+    ICoreWebView2Environment, ICoreWebView2Profile2, ICoreWebView2_13, ICoreWebView2_8,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
 };
 use webview2_com::{
-    wait_with_pump, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler,
+    wait_with_pump, AcceleratorKeyPressedEventHandler, ClearBrowsingDataCompletedHandler,
+    CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, SourceChangedEventHandler,
 };
-use windows::core::{w, Result, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::core::{w, Interface, Result, HSTRING, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
+
+pub const GAME_URL: &str = "https://valoridle.com.br/";
 
 pub struct Panel(ICoreWebView2Controller);
 
@@ -25,20 +32,142 @@ impl Panel {
         unsafe { environment.CreateCoreWebView2Controller(window, &completed)? };
         let controller = wait_with_pump(receiver)??
             .ok_or_else(|| io::Error::other("O WebView2 não retornou um controlador."))?;
-        let panel = Self(controller);
-
-        unsafe {
-            panel.0.SetIsVisible(true)?;
-            let webview = panel.0.CoreWebView2()?;
-            webview.Navigate(w!("https://valoridle.com.br/"))?;
-        }
-        Ok(panel)
+        Ok(Self(controller))
     }
 
-    pub fn set_bounds(&self, bounds: RECT) -> Result<()> {
+    pub fn show(&self, bounds: Option<RECT>) -> Result<()> {
         unsafe {
-            self.0.SetBounds(bounds)?;
-            self.0.NotifyParentWindowPositionChanged()
+            if let Some(bounds) = bounds {
+                self.0.SetBounds(bounds)?;
+                self.0.NotifyParentWindowPositionChanged()?;
+            }
+            self.0.SetIsVisible(bounds.is_some())
+        }
+    }
+
+    pub fn observe(&self, window: HWND, address: HWND) -> Result<()> {
+        unsafe {
+            let webview = self.0.CoreWebView2()?;
+            webview.Settings()?.SetIsZoomControlEnabled(false)?;
+            let mut token = 0;
+            webview.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                    SetWindowTextW(address, w!("Carregando…"))
+                })),
+                &mut token,
+            )?;
+            webview.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |webview, args| {
+                    if let (Some(webview), Some(args)) = (webview, args) {
+                        let mut success = Default::default();
+                        args.IsSuccess(&mut success)?;
+                        if success.as_bool() {
+                            show_source(&webview, address)?;
+                        } else {
+                            let mut error = Default::default();
+                            args.WebErrorStatus(&mut error)?;
+                            let text = HSTRING::from(format!("Falha de navegação ({})", error.0));
+                            SetWindowTextW(address, &text)?;
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            webview.add_SourceChanged(
+                &SourceChangedEventHandler::create(Box::new(move |webview, args| {
+                    if let (Some(webview), Some(args)) = (webview, args) {
+                        let mut new_document = Default::default();
+                        args.IsNewDocument(&mut new_document)?;
+                        if !new_document.as_bool() {
+                            show_source(&webview, address)?;
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            self.0.add_AcceleratorKeyPressed(
+                &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut kind = Default::default();
+                        let mut key = 0;
+                        args.KeyEventKind(&mut kind)?;
+                        args.VirtualKey(&mut key)?;
+                        if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                            && key == 0x1b
+                            && crate::is_focused()
+                        {
+                            args.SetHandled(true)?;
+                            PostMessageW(
+                                Some(window),
+                                crate::ui::EXIT_FOCUS,
+                                WPARAM(0),
+                                LPARAM(0),
+                            )?;
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )
+        }
+    }
+
+    pub fn game(&self) -> Result<()> {
+        unsafe { self.0.CoreWebView2()?.Navigate(&HSTRING::from(GAME_URL)) }
+    }
+
+    pub fn reload(&self) -> Result<()> {
+        unsafe { self.0.CoreWebView2()?.Reload() }
+    }
+
+    pub fn history(&self, forward: bool) -> Result<()> {
+        unsafe {
+            let webview = self.0.CoreWebView2()?;
+            let mut available = Default::default();
+            if forward {
+                webview.CanGoForward(&mut available)?;
+                if available.as_bool() {
+                    webview.GoForward()?;
+                }
+            } else {
+                webview.CanGoBack(&mut available)?;
+                if available.as_bool() {
+                    webview.GoBack()?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    pub fn set_zoom(&self, percent: u16) -> Result<()> {
+        unsafe { self.0.SetZoomFactor(f64::from(percent) / 100.0) }
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        unsafe {
+            self.0
+                .CoreWebView2()?
+                .cast::<ICoreWebView2_8>()?
+                .SetIsMuted(muted)
+        }
+    }
+
+    pub fn clear_session(&self, address: HWND) -> Result<()> {
+        unsafe {
+            let webview = self.0.CoreWebView2()?;
+            let profile = webview.cast::<ICoreWebView2_13>()?.Profile()?;
+            let on_cleared = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+                if result.is_ok() {
+                    webview.Navigate(&HSTRING::from(GAME_URL))
+                } else {
+                    SetWindowTextW(address, w!("Falha ao limpar a sessão"))
+                }
+            }));
+            profile
+                .cast::<ICoreWebView2Profile2>()?
+                .ClearBrowsingDataAll(&on_cleared)
         }
     }
 }
@@ -51,12 +180,23 @@ impl Drop for Panel {
     }
 }
 
-fn create_environment(account: usize) -> AppResult<ICoreWebView2Environment> {
+fn show_source(webview: &ICoreWebView2, address: HWND) -> Result<()> {
+    unsafe {
+        let mut source = PWSTR::null();
+        webview.Source(&mut source)?;
+        let source = CoTaskMemPWSTR::from(source);
+        SetWindowTextW(address, &HSTRING::from(source.to_string()))
+    }
+}
+
+pub fn data_root() -> AppResult<PathBuf> {
     let local_data = env::var_os("LOCALAPPDATA")
         .ok_or_else(|| io::Error::other("A variável LOCALAPPDATA não está definida."))?;
-    let profile_dir = PathBuf::from(local_data)
-        .join("ValorIdleHub")
-        .join(format!("conta-{account}"));
+    Ok(PathBuf::from(local_data).join("ValorIdleHub"))
+}
+
+fn create_environment(account: usize) -> AppResult<ICoreWebView2Environment> {
+    let profile_dir = data_root()?.join(format!("conta-{account}"));
     std::fs::create_dir_all(&profile_dir)?;
     let profile_dir = HSTRING::from(profile_dir.as_os_str());
     let (sender, receiver) = mpsc::channel();
