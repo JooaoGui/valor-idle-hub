@@ -13,6 +13,28 @@ Aplicativo Windows para abrir até quatro contas do Valor Idle em uma única jan
 
 O hub não automatiza o jogo: o login e as ações continuam manuais dentro de cada painel.
 
+## Usar uma versão pronta (recomendado)
+
+Se você só quer usar o aplicativo, não precisa instalar Rust nem abrir o PowerShell para compilar:
+
+1. Abra a aba [Releases](https://github.com/JooaoGui/valor-idle-hub/releases).
+2. Baixe `valor-idle-hub-windows-x64.zip` na versão mais recente.
+3. Extraia o ZIP inteiro para uma pasta.
+4. Abra `valor-idle-hub.exe`.
+
+O `WebView2Loader.dll` já vem no ZIP e deve permanecer na mesma pasta do executável. O Windows 10/11 também precisa do [Microsoft Edge WebView2 Runtime x64](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Se ainda não houver uma Release publicada, o autor precisa criar a primeira tag conforme a seção abaixo.
+
+## Publicar uma nova versão (autor)
+
+Depois de enviar o código para o GitHub, crie uma tag de versão e envie-a:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+O GitHub Actions compila o aplicativo em um Windows x64, cria o ZIP e anexa o arquivo automaticamente à Release. O andamento fica na aba **Actions**.
+
 ## Requisitos
 
 - Windows 10 ou 11
