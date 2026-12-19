@@ -1,0 +1,72 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Compilar versão de release
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc
+
+      - name: Montar pacote Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $releaseDir = Join-Path $env:RUNNER_TEMP "valor-idle-hub-windows-x64"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+
+          $exe = Join-Path $env:GITHUB_WORKSPACE "target/x86_64-pc-windows-msvc/release/valor-idle-hub.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Executável não encontrado: $exe"
+          }
+          Copy-Item $exe $releaseDir
+
+          $dll = Get-ChildItem -Path $env:GITHUB_WORKSPACE, $env:USERPROFILE\.cargo\registry -Filter "WebView2Loader.dll" -File -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $dll) {
+            throw "WebView2Loader.dll não foi encontrada após a compilação."
+          }
+          Copy-Item $dll.FullName (Join-Path $releaseDir "WebView2Loader.dll")
+
+          @"
+          Valor Idle Hub - Windows x64
+
+          Extraia os dois arquivos para a mesma pasta e abra valor-idle-hub.exe.
+          Requer Windows 10/11 e Microsoft Edge WebView2 Runtime x64.
+          "@ | Set-Content -Encoding UTF8 (Join-Path $releaseDir "LEIA-ME.txt")
+
+          $zip = Join-Path $env:RUNNER_TEMP "valor-idle-hub-windows-x64.zip"
+          Compress-Archive -Path (Join-Path $releaseDir "*") -DestinationPath $zip -Force
+          "PACKAGE=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
+
+      - name: Guardar pacote como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: valor-idle-hub-windows-x64
+          path: ${{ env.PACKAGE }}
+
+      - name: Publicar GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.PACKAGE }}
+          generate_release_notes: true
