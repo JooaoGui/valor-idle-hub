@@ -1,5 +1,7 @@
 # Valor Idle Hub
 
+![Ícone do Valor Idle Hub](assets/valor-idle-hub.png)
+
 Aplicativo Windows para abrir até quatro contas do Valor Idle em uma única janela. Cada conta usa um perfil próprio do WebView2, então cookies, login e `localStorage` ficam isolados em:
 
 ```text

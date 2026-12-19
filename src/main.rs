@@ -8,13 +8,13 @@ mod webview;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use windows::core::{w, Error, Result, HSTRING};
+use windows::core::{w, Error, PCWSTR, Result, HSTRING};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
-    MessageBoxW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage,
+    LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage,
     CW_USEDEFAULT, IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED,
     WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WM_TIMER,
     WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
@@ -78,11 +78,14 @@ fn create_window() -> Result<HWND> {
     let class_name = w!("ValorIdleHub");
     unsafe {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+        let icon = LoadIconW(Some(instance), PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(None, PCWSTR(32512 as *const u16)))?;
         let class = WNDCLASSW {
             hInstance: instance,
             lpszClassName: class_name,
             lpfnWndProc: Some(window_proc),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hIcon: icon,
             hbrBackground: theme::background(),
             ..Default::default()
         };
