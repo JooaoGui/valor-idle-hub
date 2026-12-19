@@ -20,7 +20,7 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [Files]
 Source: "{#BuildDir}\valor-idle-hub.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bootstrapper}"; DestName: "WebView2Setup.exe"; Flags: dontcopy
+Source: "{#OfflineRuntime}"; DestName: "WebView2Setup.exe"; Flags: dontcopy nocompression
 
 [Icons]
 Name: "{userprograms}\Valor Idle Hub"; Filename: "{app}\valor-idle-hub.exe"
@@ -53,5 +53,5 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     Result := 'Não foi possível iniciar o instalador do WebView2.'
   else if ExitCode <> 0 then
-    Result := Format('Falha ao instalar o WebView2 (código %d). Verifique a conexão e tente novamente.', [ExitCode]);
+    Result := Format('Falha ao instalar o WebView2 (código %d).', [ExitCode]);
 end;

@@ -15,7 +15,7 @@ O hub não automatiza o jogo: o login e as ações continuam manuais dentro de c
 
 ## Usar uma versão pronta (recomendado)
 
-Baixe o [ValorIdleHub-Setup.exe](https://github.com/JooaoGui/valor-idle-hub/releases/download/v0.1.0/ValorIdleHub-Setup.exe), dê dois cliques e siga as instruções. O instalador inclui o aplicativo e a DLL e instala o WebView2 pela internet se ele estiver faltando. Depois, abra **Valor Idle Hub** pelo menu Iniciar.
+Baixe o [ValorIdleHub-Setup-Completo.exe](https://github.com/JooaoGui/valor-idle-hub/releases/download/v0.1.0/ValorIdleHub-Setup-Completo.exe), dê dois cliques e siga as instruções. O arquivo inclui o aplicativo, a DLL e o instalador offline do WebView2, que só é executado se necessário. Depois, abra **Valor Idle Hub** pelo menu Iniciar.
 
 ### Versão portátil em ZIP
 
