@@ -1,5 +1,6 @@
 use crate::{
     chests,
+    showcase::{self, Art},
     status::{self, Status},
     AppResult,
 };
@@ -265,6 +266,35 @@ impl Panel {
              if (b && b.classList.contains('on') !== {on}) b.click(); }})()"
         );
         let completed = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe { webview.ExecuteScript(&HSTRING::from(script), &completed) }
+    }
+
+    /// Fills the economy screen, or restores the game's own when `art` is `None`.
+    pub fn show_economy(&self, art: Option<&Rc<Art>>) -> Result<()> {
+        let webview = unsafe { self.0.CoreWebView2()? };
+        if !Self::on_game(&webview)? {
+            return Ok(());
+        }
+        let data = match (art, self.status()) {
+            (Some(art), Some(status)) => status.showcase(art.version),
+            // Without a reading (logged out, for example) old numbers must not stay on screen.
+            _ => "null".into(),
+        };
+        let page = webview.clone();
+        let art = art.cloned();
+        let completed = ExecuteScriptCompletedHandler::create(Box::new(move |_, value| {
+            let (true, Some(art)) = (value == "true", &art) else {
+                return Ok(());
+            };
+            let script = format!(
+                "(() => {{ const c = document.getElementById('valor-hub-economia'); \
+                 if (c?.dataset.art === '{}') c.querySelector('img').src = '{}'; }})()",
+                art.version, art.uri
+            );
+            let done = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+            unsafe { page.ExecuteScript(&HSTRING::from(script), &done) }
+        }));
+        let script = format!("{}({data})", showcase::SCRIPT.trim_end());
         unsafe { webview.ExecuteScript(&HSTRING::from(script), &completed) }
     }
 

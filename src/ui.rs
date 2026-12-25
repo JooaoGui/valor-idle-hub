@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     fs, io,
     path::PathBuf,
+    rc::Rc,
 };
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
@@ -11,6 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::{
     chests, extension,
     layout::{self, ACCOUNT_COUNT},
+    showcase::{self, Art},
     status, theme,
     webview::{Panel, GAME_URL},
     AppResult,
@@ -39,6 +41,9 @@ const ECONOMY_HIDDEN: u16 = 30;
 const ECONOMY_OFF: u16 = 31;
 const SUMMARY: u16 = 32;
 const OPTIMIZER: u16 = 33;
+const SCREEN_IMAGE: u16 = 34;
+const SCREEN_DEFAULT: u16 = 35;
+const SCREEN_TOGGLE: u16 = 36;
 /// The save changes about every 30 s, so it is read once every six chest ticks (15 s).
 const STATUS_TICKS: u32 = 6;
 const DEFAULT_FPS: u16 = 30;
@@ -63,6 +68,7 @@ struct Preferences {
     columns: usize,
     active: Vec<usize>,
     fps: u16,
+    showcase: bool,
     accounts: [Preference; ACCOUNT_COUNT],
 }
 
@@ -74,6 +80,7 @@ impl Preferences {
             columns: 0,
             active: (0..ACCOUNT_COUNT).collect(),
             fps: DEFAULT_FPS,
+            showcase: true,
             accounts: std::array::from_fn(|index| Preference {
                 name: if index == 0 {
                     "Principal".into()
@@ -117,6 +124,8 @@ impl Preferences {
                     value.active = parse_active(selection);
                 } else if let Some(fps) = line.strip_prefix("fps=") {
                     value.fps = parse_fps(fps);
+                } else if let Some(screen) = line.strip_prefix("tela=") {
+                    value.showcase = screen != "0";
                 }
             }
             value.active.truncate(value.count);
@@ -174,6 +183,7 @@ impl Preferences {
             .join(",");
         let _ = writeln!(text, "active={active}");
         let _ = writeln!(text, "fps={}", self.fps);
+        let _ = writeln!(text, "tela={}", u8::from(self.showcase));
         let pending = self
             .file
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -378,6 +388,7 @@ pub struct Hub {
     focus: Cell<Option<usize>>,
     changing_route: Cell<bool>,
     ticks: Cell<u32>,
+    art: RefCell<Rc<Art>>,
 }
 
 impl Hub {
@@ -424,6 +435,7 @@ impl Hub {
             focus: Cell::new(None),
             changing_route: Cell::new(false),
             ticks: Cell::new(0),
+            art: RefCell::new(Rc::new(Art::load(1))),
         };
         hub.update_toolbar()?;
         hub.update_chest_summary()?;
@@ -513,6 +525,23 @@ impl Hub {
             let _ = self.panels[index].with_panel(Panel::read_chests);
         }
         let _ = self.update_chest_summary();
+        self.update_showcase();
+    }
+
+    fn update_showcase(&self) {
+        let art = self
+            .preferences
+            .borrow()
+            .showcase
+            .then(|| Rc::clone(&self.art.borrow()));
+        for pane in &self.panels {
+            let _ = pane.with_panel(|panel| panel.show_economy(art.as_ref()));
+        }
+    }
+
+    fn reload_art(&self) {
+        let version = self.art.borrow().version + 1;
+        self.art.replace(Rc::new(Art::load(version)));
     }
 
     pub fn exit_focus(&self) -> Result<()> {
@@ -621,6 +650,11 @@ impl Hub {
                 }
             }
             ECONOMY => {
+                let screen = if self.preferences.borrow().showcase {
+                    "Voltar à tela original do jogo"
+                } else {
+                    "Usar a tela personalizada"
+                };
                 if let Some(choice) = select(
                     self.window,
                     self.toolbar[10].0,
@@ -628,10 +662,39 @@ impl Hub {
                         (ECONOMY_ALL, "Ligar em todas as contas"),
                         (ECONOMY_HIDDEN, "Ligar só nas contas ocultas"),
                         (ECONOMY_OFF, "Desligar em todas"),
+                        (SCREEN_IMAGE, "Escolher imagem ou GIF da tela..."),
+                        (SCREEN_DEFAULT, "Usar o fantasminha padrão"),
+                        (SCREEN_TOGGLE, screen),
                     ],
                 )? {
                     self.command(choice, 0)?;
                 }
+            }
+            SCREEN_IMAGE | SCREEN_DEFAULT => {
+                if id == SCREEN_DEFAULT {
+                    showcase::reset()?;
+                } else {
+                    let Some(source) = showcase::pick(self.window) else {
+                        return Ok(());
+                    };
+                    if let Err(error) = showcase::choose(&source) {
+                        self.inform(&error.to_string(), w!("Imagem da economia"));
+                        return Ok(());
+                    }
+                }
+                self.reload_art();
+                let mut preferences = self.preferences.borrow_mut();
+                preferences.showcase = true;
+                preferences.save()?;
+                drop(preferences);
+                self.update_showcase();
+            }
+            SCREEN_TOGGLE => {
+                let mut preferences = self.preferences.borrow_mut();
+                preferences.showcase = !preferences.showcase;
+                preferences.save()?;
+                drop(preferences);
+                self.update_showcase();
             }
             ECONOMY_ALL | ECONOMY_HIDDEN | ECONOMY_OFF => {
                 let visible = self.preferences.borrow().active.clone();

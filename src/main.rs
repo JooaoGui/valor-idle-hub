@@ -4,6 +4,7 @@ mod chests;
 mod economy;
 mod extension;
 mod layout;
+mod showcase;
 mod status;
 mod theme;
 mod ui;

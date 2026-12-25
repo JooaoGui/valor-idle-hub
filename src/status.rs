@@ -89,6 +89,34 @@ impl Status {
         parts.join(" · ")
     }
 
+    /// Data for the economy screen. Every text here is ours, so none needs escaping.
+    pub fn showcase(&self, art: u32) -> String {
+        let vip = match self.vip_minutes {
+            0 => "não".into(),
+            minutes => duration(minutes),
+        };
+        let chests = self
+            .chests
+            .iter()
+            .fold(0u64, |sum, &n| sum.saturating_add(n));
+        let cards = [
+            ("EXP/min", short(self.xp_minute)),
+            ("Ouro", short(self.gold)),
+            ("Ouro/hora", short(self.gold_hour)),
+            ("Fase", stage(self.stage)),
+            ("Itens", format!("{}/{}", self.items, self.item_cap)),
+            ("Heróis", format!("{}/{}", self.heroes, self.hero_cap)),
+            ("Baús", short(chests)),
+            ("VIP", vip),
+        ]
+        .map(|(label, value)| format!("[\"{label}\",\"{value}\"]"))
+        .join(",");
+        format!(
+            "{{\"art\":{art},\"alert\":\"{}\",\"cards\":[{cards}]}}",
+            self.alerts().join(", ")
+        )
+    }
+
     fn details(&self) -> String {
         let vip = match self.vip_minutes {
             0 => "sem VIP".into(),
@@ -200,6 +228,15 @@ mod tests {
         values = sample();
         values[6] = 0;
         assert!(!Status::from(values).line().contains('⚠'));
+    }
+
+    #[test]
+    fn showcase_lists_the_farm_numbers() {
+        let text = Status::from(sample()).showcase(3);
+        assert!(
+            text.starts_with(r#"{"art":3,"alert":"","cards":[["EXP/min","12,5K"],["Ouro","1,2M"]"#)
+        );
+        assert!(text.contains(r#"["Baús","10"],["VIP","29 dias"]]"#));
     }
 
     #[test]

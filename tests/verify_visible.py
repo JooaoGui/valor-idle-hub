@@ -24,7 +24,7 @@ class Handler(BaseHTTPRequestHandler):
         route = self.server.route
         if url.path == "/report" and slot:
             query = parse_qs(url.query)
-            reports[slot] = (route, query["storage"][0], self.headers.get("Cookie"), int(query["raf"][0]), int(query["tick"][0]), query["doc"][0], query["eco"][0], query["vo"][0])
+            reports[slot] = (route, query["storage"][0], self.headers.get("Cookie"), int(query["raf"][0]), int(query["tick"][0]), query["doc"][0], query["eco"][0], query["vo"][0], query.get("card", [""])[0])
             self.send_response(204)
             self.end_headers()
         elif url.path == "/" and slot:
@@ -33,7 +33,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"""<!doctype html><meta charset="utf-8">
                 <button id="acctChip">Teste</button><main id="panel"></main>
-                <button id="hudEco" onclick="this.classList.toggle('on')">Economia</button>
+                <section id="laneWrap"><div id="ecoBox"><ul class="eco-l"><li>x</li></ul></div></section>
+                <button id="hudEco" onclick="document.body.classList.toggle('eco', this.classList.toggle('on'))">Economia</button>
                 <script>
                 const slot = new URLSearchParams(location.search).get('slot');
                 if (!localStorage.key) localStorage.key = crypto.randomUUID();
@@ -46,6 +47,10 @@ class Handler(BaseHTTPRequestHandler):
                 requestAnimationFrame(frame);
                 setInterval(() => {
                     query.set('raf', raf); query.set('tick', ++tick); query.set('doc', doc);
+                    const card = document.querySelector('#valor-hub-economia');
+                    const art = card?.querySelector('img');
+                    query.set('card', card ? [card.offsetHeight > 0, art.naturalWidth,
+                        document.querySelector('.eco-l').offsetHeight > 0, card.querySelector('.vh-n').innerText.replace(/\\s+/g, ' ')].join('|') : '');
                     query.set('vo', !!document.querySelector('#vo-otimizador iframe') && document.querySelector('#vo-otimizador').style.display !== 'none');
                     query.set('eco', document.querySelector('#hudEco').classList.contains('on'));
                     fetch('/report?' + query, {cache: 'no-store'});
@@ -149,6 +154,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
         patched = json.loads((local / 'manifest.json').read_text(encoding='utf-8'))
         patched['content_scripts'][0]['matches'] = ['http://127.0.0.1/*']
         (local / 'manifest.json').write_text(json.dumps(patched), encoding='utf-8')
+    # Imagem do usuario no tamanho maximo aceito (4 MB); o PNG tolera bytes extras no fim.
+    picture = data / 'economia.img'
+    image = (project / 'assets/valor-idle-hub.png').read_bytes()
+    picture.write_bytes(image + bytes(4 * 1024 * 1024 - len(image)))
     args = [str(out / f'{binary}.exe')]
     with subprocess.Popen(args, env=env) as app:
         windows = []
@@ -189,23 +198,28 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
             user32.IsWindowVisible.argtypes = (wintypes.HWND,)
             def visible(index):
                 return bool(user32.IsWindowVisible(user32.GetDlgItem(window, 100 + 10 * index)))
-            assert [visible(index) for index in range(4)] == [True, False, False, True], [visible(index) for index in range(4)]
+            def shows(expected):
+                # Em PC ocupado a troca pode levar mais que a pausa do comando.
+                start = time.monotonic()
+                wait_for(lambda: [visible(index) for index in range(4)] == expected, f'Visiveis diferente de {expected}')
+                if time.monotonic() - start > .1: print(f'troca levou +{time.monotonic() - start:.2f}s', flush=True)
+            shows([True, False, False, True])
             assert user32.GetDlgItem(window, 19)
             progress('selecao 1/4')
             command(21)
-            assert [visible(index) for index in range(4)] == [True, True, False, True], [visible(index) for index in range(4)]
+            shows([True, True, False, True])
             progress('selecao 1/4/2')
             command(21)
             command(133)
-            assert [visible(index) for index in range(4)] == [False, False, False, True], [visible(index) for index in range(4)]
+            shows([False, False, False, True])
             progress('foco 4')
             command(133)
             progress('sair foco')
-            assert [visible(index) for index in range(4)] == [True, False, False, True], [visible(index) for index in range(4)]
+            shows([True, False, False, True])
             command(11)
-            assert prefs.read_text().splitlines()[-2:] == ['active=1,4,2', 'fps=30']
+            assert prefs.read_text().splitlines()[-3:] == ['active=1,4,2', 'fps=30', 'tela=1']
             command(10)
-            assert prefs.read_text().splitlines()[-2:] == ['active=1,4', 'fps=30']
+            assert prefs.read_text().splitlines()[-3:] == ['active=1,4', 'fps=30', 'tela=1']
             command(16)
             assert all(line.split('\t')[1] == '1' for line in prefs.read_text().splitlines()[2:6])
             command(16)
@@ -238,6 +252,21 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
                 print('PASSOU: extensao real carregada; abre e fecha so na conta escolhida.', flush=True)
             else:
                 print('PULADO: extensao nao instalada no Edge.', flush=True)
+            card = lambda i: reports[str(i)][8]
+            numbers = 'EXP/min 12,5K Ouro 1,2M Ouro/hora 90K Fase Pesadelo 2-3 Itens 180/250 Heróis 2/200 Baús 7 VIP 29 dias'.replace('90K', '90,0K')
+            wait_for(lambda: all(card(i).startswith('false|736|true|') for i in range(1, 5)), 'Cartao nao montado')
+            command(29)
+            wait_for(lambda: all(card(i) == 'true|736|false|' + numbers for i in range(1, 5)), 'Tela da economia incorreta')
+            command(36)
+            wait_for(lambda: all(card(i) == '' for i in range(1, 5)), 'Tela original nao voltou')
+            command(36)
+            wait_for(lambda: all(card(i).startswith('true|736|') for i in range(1, 5)), 'Tela personalizada nao voltou')
+            command(35)
+            wait_for(lambda: all(card(i).startswith('true|40|') for i in range(1, 5)), 'Imagem padrao nao voltou')
+            assert not picture.exists()
+            command(31)
+            wait_for(lambda: all(card(i).startswith('false|') for i in range(1, 5)), 'Cartao continua fora da economia')
+            print('PASSOU: tela da economia com numeros e imagem; alterna e volta ao padrao.', flush=True)
             limited = rate()
             print('FPS com limite 30:', limited, flush=True)
             assert all(20 <= fps <= 36 for fps in limited.values()), limited
@@ -257,7 +286,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
             faster = rate()
             print('FPS com limite 60:', faster, flush=True)
             assert all(45 <= fps <= 70 for fps in faster.values()), faster
-            assert prefs.read_text().splitlines()[-1] == 'fps=60'
+            assert prefs.read_text().splitlines()[-2:] == ['fps=60', 'tela=1']
             print('PASSOU: quatro documentos mantidos, timers/RAF progridem, selecao persistida.', flush=True)
         finally:
             if windows: user32.PostMessageW(windows[0], 0x0010, 0, 0)

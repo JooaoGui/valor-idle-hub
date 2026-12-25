@@ -79,6 +79,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct, \
         server.route = route
         Thread(target=server.serve_forever, daemon=True).start()
     shutil.copytree(project / "src", scratch / "src")
+    shutil.copytree(project / "assets", scratch / "assets")
     for file in ("Cargo.toml", "Cargo.lock"):
         shutil.copyfile(project / file, scratch / file)
     manifest = scratch / "Cargo.toml"

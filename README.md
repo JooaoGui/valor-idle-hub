@@ -36,6 +36,10 @@ Medição na tela inicial pública, uma janela de 950x500: 0,96 a 1,01 núcleo s
 
 A extensão é de terceiros, não é oficial do jogo e não vem com o hub. Instale-a no Edge ou no Chrome deste computador; ao abrir, o hub copia a versão mais nova encontrada para `%LOCALAPPDATA%\ValorIdleHub\otimizador` e a carrega nas quatro contas.
 
+### Tela da Economia
+
+Com a Economia ligada, o hub troca a lista de heróis por um cartão com EXP/min, ouro, ouro por hora, fase, itens, heróis, baús e VIP, ao lado de uma imagem animada. No menu **Economia** dá para escolher um GIF, PNG, WebP ou JPG do computador (até 4 MB), voltar ao fantasminha padrão ou usar a tela original do jogo. A imagem escolhida fica só em `%LOCALAPPDATA%\ValorIdleHub\economia.img`.
+
 O status e o resumo só leem o save que o jogo grava no próprio navegador, mais ou menos a cada 30 segundos. Nada é enviado para fora nem alterado. O formato do save é interno do jogo e pode mudar.
 
 ## Modo econômico opcional
