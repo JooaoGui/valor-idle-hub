@@ -17,7 +17,7 @@ Aplicativo Windows para abrir até quatro contas do Valor Idle em uma única jan
 %LOCALAPPDATA%\ValorIdleHub\conta-4
 ```
 
-O hub não joga por você: o login e as ações continuam manuais dentro de cada painel.
+Projeto de fã, sem ligação com a empresa do Valor Idle. O hub não joga por você: o login e as ações continuam manuais dentro de cada painel.
 
 ## Uso de CPU: FPS e Economia
 
@@ -38,7 +38,7 @@ A extensão é de terceiros, não é oficial do jogo e não vem com o hub. Insta
 
 ### Tela da Economia
 
-Com a Economia ligada, o hub troca a lista de heróis por um cartão com EXP/min, ouro, ouro por hora, fase, itens, heróis, baús e VIP, ao lado de uma imagem animada. No menu **Economia** dá para escolher um GIF, PNG, WebP ou JPG do computador (até 4 MB), voltar ao fantasminha padrão ou usar a tela original do jogo. Para uma imagem diferente em cada conta, use o menu do painel. As imagens escolhidas ficam só em `%LOCALAPPDATA%\ValorIdleHub`.
+Com a Economia ligada, o hub troca a lista de heróis por um cartão com EXP/min, ouro, ouro por hora, fase, recorde, itens, heróis, baús e VIP, ao lado de uma imagem animada. No menu **Economia** dá para escolher um GIF, PNG, WebP ou JPG do computador (até 4 MB), voltar ao fantasminha padrão ou usar a tela original do jogo. Para uma imagem diferente em cada conta, use o menu do painel. As imagens escolhidas ficam só em `%LOCALAPPDATA%\ValorIdleHub`.
 
 O status e o resumo só leem o save que o jogo grava no próprio navegador, mais ou menos a cada 30 segundos. Nada é enviado para fora nem alterado. O formato do save é interno do jogo e pode mudar.
 
@@ -48,7 +48,7 @@ Uma compilação com suporte a `--economico` pode ser iniciada por `iniciar-loca
 
 ## Usar uma versão pronta (recomendado)
 
-Baixe o [ValorIdleHub-Setup-Completo.exe](https://github.com/JooaoGui/valor-idle-hub/releases/download/v0.1.0/ValorIdleHub-Setup-Completo.exe), dê dois cliques e siga as instruções. O arquivo inclui o aplicativo, a DLL e o instalador offline do WebView2, que só é executado se necessário. Depois, abra **Valor Idle Hub** pelo menu Iniciar.
+Baixe o [ValorIdleHub-Setup-Completo.exe](https://github.com/JooaoGui/valor-idle-hub/releases/latest/download/ValorIdleHub-Setup-Completo.exe), dê dois cliques e siga as instruções. O arquivo inclui o aplicativo, a DLL e o instalador offline do WebView2, que só é executado se necessário. Depois, abra **Valor Idle Hub** pelo menu Iniciar.
 
 ### Versão portátil em ZIP
 
@@ -66,8 +66,8 @@ O `WebView2Loader.dll` já vem no ZIP e deve permanecer na mesma pasta do execut
 Depois de enviar o código para o GitHub, crie uma tag de versão e envie-a:
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 O GitHub Actions compila o aplicativo em um Windows x64, cria o ZIP e anexa o arquivo automaticamente à Release. O andamento fica na aba **Actions**.
