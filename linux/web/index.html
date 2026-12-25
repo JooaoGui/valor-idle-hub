@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Valor Idle · Hub remoto</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <div><h1>Valor Idle <span>Hub remoto</span></h1><p>Seus navegadores na VPS · controle manual</p></div>
+    <nav aria-label="Quantidade de painéis">
+      <button type="button" data-layout="1" aria-pressed="false">1 painel</button>
+      <button type="button" data-layout="2" aria-pressed="false">2 painéis</button>
+      <button type="button" data-layout="4" aria-pressed="true">4 painéis</button>
+    </nav>
+  </header>
+  <main id="panels" data-layout="4" aria-label="Sessões remotas"></main>
+  <footer>Ocultar um painel mantém o navegador rodando. Use Foco para ampliar e Reconectar para recuperar a imagem.</footer>
+  <template id="panel-template">
+    <section class="panel">
+      <header class="panel-bar">
+        <h2></h2>
+        <div>
+          <button type="button" class="focus" aria-pressed="false">Foco</button>
+          <button type="button" class="reconnect">Reconectar</button>
+          <a class="open" target="_blank" rel="noopener noreferrer">Abrir separado ↗</a>
+        </div>
+      </header>
+      <iframe allow="clipboard-read; clipboard-write" referrerpolicy="no-referrer"></iframe>
+    </section>
+  </template>
+</body>
+</html>

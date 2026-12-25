@@ -1,0 +1,16 @@
+# Opt-in presentation preset. It does not change profiles, ports or resource limits.
+x-economy: &economy
+  SCREEN_WIDTH: ${ECO_SCREEN_WIDTH:-960}
+  SCREEN_HEIGHT: ${ECO_SCREEN_HEIGHT:-600}
+  VNC_POLL_MS: ${ECO_VNC_POLL_MS:-125}
+  REDUCED_MOTION: '1'
+
+services:
+  browser-1:
+    environment: *economy
+  browser-2:
+    environment: *economy
+  browser-3:
+    environment: *economy
+  browser-4:
+    environment: *economy

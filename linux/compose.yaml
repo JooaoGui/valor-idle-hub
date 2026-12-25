@@ -1,0 +1,83 @@
+name: valor-idle-remote
+
+x-browser: &browser
+  image: valor-idle-browser:local
+  build:
+    context: .
+    target: browser
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  shm_size: 256m
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+  mem_limit: ${BROWSER_MEMORY:-1536m}
+  memswap_limit: ${BROWSER_MEMORY:-1536m}
+  cpus: ${BROWSER_CPUS:-1.0}
+  pids_limit: 256
+  stop_grace_period: 30s
+  environment:
+    START_URL: ${START_URL:-https://valoridle.com.br/}
+    SCREEN_WIDTH: ${SCREEN_WIDTH:-1280}
+    SCREEN_HEIGHT: ${SCREEN_HEIGHT:-800}
+    VNC_POLL_MS: ${VNC_POLL_MS:-20}
+    REDUCED_MOTION: ${REDUCED_MOTION:-0}
+  logging:
+    driver: json-file
+    options:
+      max-size: 5m
+      max-file: '2'
+  networks: [hub]
+
+services:
+  browser-1:
+    <<: *browser
+    volumes: [profile-1:/data/profile]
+  browser-2:
+    <<: *browser
+    volumes: [profile-2:/data/profile]
+  browser-3:
+    <<: *browser
+    volumes: [profile-3:/data/profile]
+  browser-4:
+    <<: *browser
+    volumes: [profile-4:/data/profile]
+  gateway:
+    image: valor-idle-gateway:local
+    build:
+      context: .
+      target: gateway
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=32m,mode=1777
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    ports:
+      - '127.0.0.1:${HUB_PORT:-8787}:8080'
+    depends_on:
+      browser-1: {condition: service_healthy}
+      browser-2: {condition: service_healthy}
+      browser-3: {condition: service_healthy}
+      browser-4: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '2'
+    networks: [hub]
+
+networks:
+  hub:
+volumes:
+  profile-1:
+  profile-2:
+  profile-3:
+  profile-4:

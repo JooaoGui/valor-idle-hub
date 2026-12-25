@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!scripts/
+!scripts/**
+!nginx.conf
+!web/
+!web/**
