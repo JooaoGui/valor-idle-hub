@@ -9,9 +9,9 @@ use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETMARGI
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{
-    chests,
+    chests, extension,
     layout::{self, ACCOUNT_COUNT},
-    theme,
+    status, theme,
     webview::{Panel, GAME_URL},
     AppResult,
 };
@@ -27,6 +27,21 @@ const COLUMNS: u16 = 15;
 const MUTE_ALL: u16 = 16;
 const GAME: u16 = 17;
 const CHEST_SUMMARY: u16 = 18;
+const VISIBLE: u16 = 19;
+const SELECT_ACCOUNT: u16 = 20;
+const FPS: u16 = 24;
+const ECONOMY: u16 = 25;
+const FPS_30: u16 = 26;
+const FPS_60: u16 = 27;
+const FPS_MONITOR: u16 = 28;
+const ECONOMY_ALL: u16 = 29;
+const ECONOMY_HIDDEN: u16 = 30;
+const ECONOMY_OFF: u16 = 31;
+const SUMMARY: u16 = 32;
+const OPTIMIZER: u16 = 33;
+/// The save changes about every 30 s, so it is read once every six chest ticks (15 s).
+const STATUS_TICKS: u32 = 6;
+const DEFAULT_FPS: u16 = 30;
 const ACCOUNT_START: u16 = 100;
 const ACCOUNT_STEP: u16 = 10;
 const NAME: u16 = 0;
@@ -46,6 +61,8 @@ struct Preferences {
     file: PathBuf,
     count: usize,
     columns: usize,
+    active: Vec<usize>,
+    fps: u16,
     accounts: [Preference; ACCOUNT_COUNT],
 }
 
@@ -55,6 +72,8 @@ impl Preferences {
             file,
             count: ACCOUNT_COUNT,
             columns: 0,
+            active: (0..ACCOUNT_COUNT).collect(),
+            fps: DEFAULT_FPS,
             accounts: std::array::from_fn(|index| Preference {
                 name: if index == 0 {
                     "Principal".into()
@@ -77,7 +96,11 @@ impl Preferences {
                 .and_then(|line| line.parse().ok())
                 .unwrap_or(0)
                 .min(ACCOUNT_COUNT);
-            for (account, line) in value.accounts.iter_mut().zip(lines) {
+            for (account, line) in value
+                .accounts
+                .iter_mut()
+                .zip(lines.by_ref().take(ACCOUNT_COUNT))
+            {
                 let mut fields = line.splitn(3, '\t');
                 account.zoom = fields
                     .next()
@@ -89,8 +112,46 @@ impl Preferences {
                     account.name = name.chars().take(48).collect();
                 }
             }
+            for line in lines {
+                if let Some(selection) = line.strip_prefix("active=") {
+                    value.active = parse_active(selection);
+                } else if let Some(fps) = line.strip_prefix("fps=") {
+                    value.fps = parse_fps(fps);
+                }
+            }
+            value.active.truncate(value.count);
+            value.count = value.active.len();
         }
         value
+    }
+
+    fn visible_indices(&self) -> &[usize] {
+        &self.active
+    }
+
+    fn set_count(&mut self, count: usize) {
+        let count = count.clamp(1, ACCOUNT_COUNT);
+        self.active.truncate(count);
+        for index in 0..ACCOUNT_COUNT {
+            if self.active.len() == count {
+                break;
+            }
+            if !self.active.contains(&index) {
+                self.active.push(index);
+            }
+        }
+        self.count = self.active.len();
+    }
+
+    fn toggle(&mut self, index: usize) {
+        if let Some(position) = self.active.iter().position(|&id| id == index) {
+            if self.active.len() > 1 {
+                self.active.remove(position);
+            }
+        } else if index < ACCOUNT_COUNT {
+            self.active.push(index);
+        }
+        self.count = self.active.len();
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -105,6 +166,14 @@ impl Preferences {
                 account.name
             );
         }
+        let active = self
+            .active
+            .iter()
+            .map(|index| (index + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let _ = writeln!(text, "active={active}");
+        let _ = writeln!(text, "fps={}", self.fps);
         let pending = self
             .file
             .with_extension(format!("{}.tmp", std::process::id()));
@@ -115,6 +184,33 @@ impl Preferences {
         }
         result
     }
+}
+
+// 0 follows the monitor; anything unknown falls back to the light default.
+fn parse_fps(value: &str) -> u16 {
+    value
+        .trim()
+        .parse()
+        .ok()
+        .filter(|fps| [0, 30, 60].contains(fps))
+        .unwrap_or(DEFAULT_FPS)
+}
+
+// Invalid/empty explicit selections fail closed to the first original profile.
+fn parse_active(selection: &str) -> Vec<usize> {
+    let mut active = Vec::new();
+    for id in selection
+        .split(',')
+        .filter_map(|id| id.trim().parse::<usize>().ok())
+    {
+        if (1..=ACCOUNT_COUNT).contains(&id) && !active.contains(&(id - 1)) {
+            active.push(id - 1);
+        }
+    }
+    if active.is_empty() {
+        active.push(0);
+    }
+    active
 }
 
 struct PanelControls {
@@ -194,7 +290,6 @@ impl PanelControls {
             proxy_input,
             apply_proxy,
         };
-        pane.open_panel(window, index, preference.zoom, preference.muted, None)?;
         Ok(pane)
     }
 
@@ -205,8 +300,9 @@ impl PanelControls {
         zoom: u16,
         muted: bool,
         proxy: Option<&str>,
+        fps: u16,
     ) -> AppResult<()> {
-        let panel = Panel::open(window, index + 1, proxy)?;
+        let panel = Panel::open(window, index + 1, proxy, fps)?;
         panel.observe(window, self.address)?;
         panel.set_zoom(zoom)?;
         panel.set_muted(muted)?;
@@ -275,12 +371,13 @@ impl PanelControls {
 
 pub struct Hub {
     window: HWND,
-    toolbar: [(HWND, i32); 8],
+    toolbar: [(HWND, i32); 13],
     chests: HWND,
     panels: Vec<PanelControls>,
     preferences: RefCell<Preferences>,
     focus: Cell<Option<usize>>,
     changing_route: Cell<bool>,
+    ticks: Cell<u32>,
 }
 
 impl Hub {
@@ -295,6 +392,11 @@ impl Hub {
             (button(window, "Colunas", COLUMNS)?, 98),
             (button(window, "Silenciar todos", MUTE_ALL)?, 108),
             (button(window, GAME_URL, GAME)?, 168),
+            (button(window, "Exibir contas", VISIBLE)?, 115),
+            (button(window, "FPS", FPS)?, 98),
+            (button(window, "Economia", ECONOMY)?, 84),
+            (button(window, "Resumo", SUMMARY)?, 74),
+            (button(window, "Otimizador", OPTIMIZER)?, 92),
         ];
         let panels = preferences
             .accounts
@@ -302,6 +404,17 @@ impl Hub {
             .enumerate()
             .map(|(index, account)| PanelControls::open(window, index, account))
             .collect::<AppResult<Vec<_>>>()?;
+        for index in 0..ACCOUNT_COUNT {
+            let account = &preferences.accounts[index];
+            panels[index].open_panel(
+                window,
+                index,
+                account.zoom,
+                account.muted,
+                None,
+                preferences.fps,
+            )?;
+        }
         let hub = Self {
             window,
             toolbar,
@@ -310,6 +423,7 @@ impl Hub {
             preferences: RefCell::new(preferences),
             focus: Cell::new(None),
             changing_route: Cell::new(false),
+            ticks: Cell::new(0),
         };
         hub.update_toolbar()?;
         hub.update_chest_summary()?;
@@ -317,24 +431,29 @@ impl Hub {
     }
 
     pub fn arrange(&self) -> Result<()> {
-        let mut x = 4;
-        for (button, width) in self.toolbar {
-            place(button, x, 5, width, 28)?;
-            x += width + 4;
-        }
         let mut area = RECT::default();
         unsafe { GetClientRect(self.window, &mut area)? };
-        let inline_summary = area.right >= x + 250;
-        let (summary_x, summary_y, toolbar_height) = if inline_summary {
-            (area.right - 249, 5, 43)
+        let mut x = 4;
+        let mut y = 5;
+        for (button, width) in self.toolbar {
+            if x > 4 && x + width > area.right - 4 {
+                x = 4;
+                y += 33;
+            }
+            place(button, x, y, width, 28)?;
+            x += width + 4;
+        }
+        let (summary_x, summary_y) = if area.right >= x + 250 {
+            (area.right - 249, y)
         } else {
-            (4, 38, 68)
+            (4, y + 33)
         };
         place(self.chests, summary_x, summary_y, 245, 28)?;
+        let toolbar_height = summary_y + 38;
         let preferences = self.preferences.borrow();
         let bounds = layout::panel_bounds(
             self.window,
-            preferences.count,
+            preferences.visible_indices(),
             preferences.columns,
             self.focus.get(),
             toolbar_height,
@@ -355,10 +474,17 @@ impl Hub {
     }
 
     fn chest_readings(&self) -> Vec<Option<chests::Counts>> {
-        self.panels
+        self.preferences
+            .borrow()
+            .visible_indices()
             .iter()
-            .take(self.preferences.borrow().count)
-            .map(|pane| pane.panel.borrow().as_ref().and_then(Panel::chest_counts))
+            .map(|&index| {
+                self.panels[index]
+                    .panel
+                    .borrow()
+                    .as_ref()
+                    .and_then(Panel::chest_counts)
+            })
             .collect()
     }
 
@@ -369,10 +495,22 @@ impl Hub {
         )
     }
 
-    pub fn refresh_chests(&self) {
-        let count = self.preferences.borrow().count;
-        for pane in self.panels.iter().take(count) {
-            let _ = pane.with_panel(Panel::read_chests);
+    pub fn refresh(&self) {
+        let tick = self.ticks.get();
+        self.ticks.set(tick.wrapping_add(1));
+        for pane in &self.panels {
+            if tick % STATUS_TICKS == 0 {
+                let _ = pane.with_panel(Panel::read_status);
+            }
+            if let Some(status) = pane.panel.borrow().as_ref().and_then(Panel::status) {
+                let line = status.line();
+                if window_text(pane.address) != line {
+                    let _ = set_text(pane.address, &line);
+                }
+            }
+        }
+        for &index in self.preferences.borrow().visible_indices() {
+            let _ = self.panels[index].with_panel(Panel::read_chests);
         }
         let _ = self.update_chest_summary();
     }
@@ -389,7 +527,8 @@ impl Hub {
         if id >= ACCOUNT_START {
             let local = id - ACCOUNT_START;
             let index = (local / ACCOUNT_STEP) as usize;
-            if index < self.panels.len() {
+            let visible = self.preferences.borrow().visible_indices().contains(&index);
+            if visible {
                 return self.panel_command(index, local % ACCOUNT_STEP, notification);
             }
             return Ok(());
@@ -400,17 +539,107 @@ impl Hub {
         match id {
             FEWER | MORE | ONE | TWO | FOUR => {
                 let mut preferences = self.preferences.borrow_mut();
-                preferences.count = match id {
+                let count = match id {
                     FEWER => (preferences.count - 1).max(1),
                     MORE => (preferences.count + 1).min(ACCOUNT_COUNT),
                     ONE => 1,
                     TWO => 2,
                     _ => 4,
                 };
+                preferences.set_count(count);
                 preferences.save()?;
                 drop(preferences);
                 self.exit_focus()?;
+                self.update_toolbar()?;
                 self.update_chest_summary()?;
+            }
+            VISIBLE => {
+                let labels: Vec<String> = (0..ACCOUNT_COUNT)
+                    .map(|index| {
+                        let preferences = self.preferences.borrow();
+                        format!(
+                            "[{}] Conta {} - {}",
+                            if preferences.active.contains(&index) {
+                                "x"
+                            } else {
+                                " "
+                            },
+                            index + 1,
+                            preferences.accounts[index].name
+                        )
+                    })
+                    .collect();
+                let entries: Vec<_> = labels
+                    .iter()
+                    .enumerate()
+                    .map(|(index, label)| (SELECT_ACCOUNT + index as u16, label.as_str()))
+                    .collect();
+                if let Some(choice) = select(self.window, self.toolbar[8].0, &entries)? {
+                    self.command(choice, 0)?;
+                }
+            }
+            SELECT_ACCOUNT..=23 => {
+                let mut preferences = self.preferences.borrow_mut();
+                preferences.toggle((id - SELECT_ACCOUNT) as usize);
+                preferences.save()?;
+                drop(preferences);
+                self.exit_focus()?;
+                self.update_toolbar()?;
+                self.update_chest_summary()?;
+            }
+            FPS => {
+                if let Some(choice) = select(
+                    self.window,
+                    self.toolbar[9].0,
+                    &[
+                        (FPS_30, "30 FPS, mais leve (recarrega as contas)"),
+                        (FPS_60, "60 FPS (recarrega as contas)"),
+                        (FPS_MONITOR, "Sem limite (recarrega as contas)"),
+                    ],
+                )? {
+                    self.command(choice, 0)?;
+                }
+            }
+            FPS_30 | FPS_60 | FPS_MONITOR => {
+                let fps = match id {
+                    FPS_30 => 30,
+                    FPS_60 => 60,
+                    _ => 0,
+                };
+                let mut preferences = self.preferences.borrow_mut();
+                if preferences.fps == fps {
+                    return Ok(());
+                }
+                preferences.fps = fps;
+                preferences.save()?;
+                drop(preferences);
+                self.update_toolbar()?;
+                // The rate belongs to the browser process, so each panel has to reopen.
+                for index in 0..ACCOUNT_COUNT {
+                    let proxy = self.panels[index].proxy.borrow().clone();
+                    self.reopen(index, proxy)?;
+                }
+            }
+            ECONOMY => {
+                if let Some(choice) = select(
+                    self.window,
+                    self.toolbar[10].0,
+                    &[
+                        (ECONOMY_ALL, "Ligar em todas as contas"),
+                        (ECONOMY_HIDDEN, "Ligar só nas contas ocultas"),
+                        (ECONOMY_OFF, "Desligar em todas"),
+                    ],
+                )? {
+                    self.command(choice, 0)?;
+                }
+            }
+            ECONOMY_ALL | ECONOMY_HIDDEN | ECONOMY_OFF => {
+                let visible = self.preferences.borrow().active.clone();
+                for (index, pane) in self.panels.iter().enumerate() {
+                    let on =
+                        id == ECONOMY_ALL || (id == ECONOMY_HIDDEN && !visible.contains(&index));
+                    pane.with_panel(|panel| panel.set_game_economy(on))?;
+                }
             }
             COLUMNS => {
                 let anchor = self.toolbar[5].0;
@@ -440,28 +669,65 @@ impl Hub {
                     .accounts
                     .iter()
                     .all(|account| account.muted);
-                for index in 0..self.panels.len() {
+                for index in 0..ACCOUNT_COUNT {
                     self.mute_account(index, muted)?;
                 }
                 self.preferences.borrow().save()?;
                 self.update_toolbar()?;
             }
-            GAME => self.panels[self.focus.get().unwrap_or(0)].with_panel(Panel::game)?,
+            GAME => self.panels[self
+                .focus
+                .get()
+                .unwrap_or(self.preferences.borrow().active[0])]
+            .with_panel(Panel::game)?,
+            SUMMARY => {
+                let accounts: Vec<_> = self
+                    .panels
+                    .iter()
+                    .zip(&self.preferences.borrow().accounts)
+                    .map(|(pane, account)| {
+                        let status = pane.panel.borrow().as_ref().and_then(Panel::status);
+                        (account.name.clone(), status)
+                    })
+                    .collect();
+                self.inform(&status::summary(&accounts), w!("Resumo das contas"));
+            }
+            OPTIMIZER => {
+                let first = self.preferences.borrow().active[0];
+                self.open_optimizer(self.focus.get().unwrap_or(first))?;
+            }
             CHEST_SUMMARY => {
                 let readings = self.chest_readings();
-                let details = HSTRING::from(chests::Summary::of(&readings).details(&readings));
-                unsafe {
-                    MessageBoxW(
-                        Some(self.window),
-                        &details,
-                        w!("Baús do Valor Idle"),
-                        MB_ICONINFORMATION,
-                    );
-                }
+                let details = chests::Summary::of(&readings)
+                    .details_for(&readings, self.preferences.borrow().visible_indices());
+                self.inform(&details, w!("Baús do Valor Idle"));
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn inform(&self, text: &str, title: PCWSTR) {
+        unsafe {
+            MessageBoxW(
+                Some(self.window),
+                &HSTRING::from(text),
+                title,
+                MB_ICONINFORMATION,
+            );
+        }
+    }
+
+    // The extension window needs room, so the account is focused first.
+    fn open_optimizer(&self, index: usize) -> Result<()> {
+        if extension::folder().is_none() {
+            self.inform(extension::MISSING, w!("Otimizador"));
+            return Ok(());
+        }
+        self.focus.set(Some(index));
+        self.arrange()?;
+        let pane = &self.panels[index];
+        pane.with_panel(|panel| panel.toggle_optimizer(pane.address))
     }
 
     fn panel_command(&self, index: usize, action: u16, notification: u16) -> AppResult<()> {
@@ -517,6 +783,7 @@ impl Hub {
                         (7, "Voltar ao Valor Idle"),
                         (8, &route),
                         (9, "IP local (conexão direta)"),
+                        (10, "Abrir/fechar Otimizador"),
                     ],
                 )?;
                 match selected {
@@ -558,6 +825,7 @@ impl Hub {
                         self.arrange()?;
                     }
                     Some(9) => self.change_route(index, None)?,
+                    Some(10) => self.open_optimizer(index)?,
                     _ => {}
                 }
             }
@@ -573,19 +841,25 @@ impl Hub {
             pane.editing_proxy.set(false);
             return Ok(self.arrange()?);
         }
-        let (zoom, muted) = {
+        self.reopen(index, proxy)
+    }
+
+    fn reopen(&self, index: usize, proxy: Option<String>) -> AppResult<()> {
+        let pane = &self.panels[index];
+        let previous = pane.proxy.borrow().clone();
+        let (zoom, muted, fps) = {
             let preferences = self.preferences.borrow();
             let account = &preferences.accounts[index];
-            (account.zoom, account.muted)
+            (account.zoom, account.muted, preferences.fps)
         };
-        set_text(pane.address, "Alterando rota…")?;
+        set_text(pane.address, "Reabrindo painel…")?;
         self.changing_route.set(true);
         let old_panel = pane.panel.take();
         let result = (|| -> AppResult<()> {
             if let Some(panel) = old_panel {
                 panel.close_for_route_change()?;
             }
-            pane.open_panel(self.window, index, zoom, muted, proxy.as_deref())
+            pane.open_panel(self.window, index, zoom, muted, proxy.as_deref(), fps)
         })();
         let result = match result {
             Ok(()) => {
@@ -594,10 +868,11 @@ impl Hub {
                 Ok(())
             }
             Err(error) => {
-                let restore = pane.open_panel(self.window, index, zoom, muted, previous.as_deref());
+                let restore =
+                    pane.open_panel(self.window, index, zoom, muted, previous.as_deref(), fps);
                 let message = match restore {
-                    Ok(()) => format!("Conta {}: falha ao trocar a rota ({error}). Rota anterior restaurada.", index + 1),
-                    Err(restore_error) => format!("Conta {}: falha ao trocar a rota ({error}) e restaurar a anterior ({restore_error}). Tente aplicar a rota novamente no menu.", index + 1),
+                    Ok(()) => format!("Conta {}: falha ao reabrir o painel ({error}). Rota anterior restaurada.", index + 1),
+                    Err(restore_error) => format!("Conta {}: falha ao reabrir o painel ({error}) e restaurar a anterior ({restore_error}). Tente aplicar a rota novamente no menu.", index + 1),
                 };
                 Err(io::Error::other(message).into())
             }
@@ -619,12 +894,24 @@ impl Hub {
 
     fn update_toolbar(&self) -> Result<()> {
         let preferences = self.preferences.borrow();
+        set_text(
+            self.window,
+            &format!(
+                "Valor Idle Hub - {} de 4 contas visíveis",
+                preferences.count
+            ),
+        )?;
         let columns = if preferences.columns == 0 {
             "Auto".into()
         } else {
             preferences.columns.to_string()
         };
         set_text(self.toolbar[5].0, &format!("Colunas: {columns}"))?;
+        let fps = match preferences.fps {
+            0 => "FPS: livre".into(),
+            fps => format!("FPS: {fps}"),
+        };
+        set_text(self.toolbar[9].0, &fps)?;
         set_text(
             self.toolbar[6].0,
             if preferences.accounts.iter().all(|account| account.muted) {
@@ -746,6 +1033,12 @@ fn place(child: HWND, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
     }
 }
 
+fn window_text(child: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    let length = unsafe { GetWindowTextW(child, &mut buffer) } as usize;
+    String::from_utf16_lossy(&buffer[..length])
+}
+
 fn set_text(child: HWND, label: &str) -> Result<()> {
     unsafe { SetWindowTextW(child, &HSTRING::from(label)) }
 }
@@ -787,5 +1080,114 @@ fn select(window: HWND, anchor: HWND, entries: &[(u16, &str)]) -> Result<Option<
         })();
         let _ = DestroyMenu(menu);
         chosen
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn fixture(content: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let file = std::env::temp_dir().join(format!(
+            "valor-selection-{}-{}.txt",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(&file, content).unwrap();
+        file
+    }
+
+    const LEGACY: &str =
+        "4\n4\n110\t0\tOriginal 1\n120\t1\tOriginal 2\n130\t0\tOriginal 3\n140\t1\tOriginal 4\n";
+
+    #[test]
+    fn legacy_retains_all_original_profiles() {
+        let file = fixture(LEGACY);
+        let preferences = Preferences::load(file.clone());
+        assert_eq!(preferences.active, [0, 1, 2, 3]);
+        assert_eq!(preferences.visible_indices(), [0, 1, 2, 3]);
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn selection_round_trip_preserves_four_account_preferences_and_count_limits() {
+        let file = fixture(&format!("{LEGACY}active=1,4\n"));
+        let mut preferences = Preferences::load(file.clone());
+        assert_eq!(preferences.active, [0, 3]);
+        assert_eq!(preferences.visible_indices(), [0, 3]);
+        preferences.set_count(4);
+        assert_eq!(preferences.visible_indices(), [0, 3, 1, 2]);
+        preferences.set_count(1);
+        assert_eq!(preferences.visible_indices(), [0]);
+        preferences.toggle(3);
+        preferences.save().unwrap();
+        let reloaded = Preferences::load(file.clone());
+        assert_eq!(reloaded.active, [0, 3]);
+        assert_eq!(reloaded.count, 2);
+        for (index, account) in reloaded.accounts.iter().enumerate() {
+            assert_eq!(account.name, format!("Original {}", index + 1));
+            assert_eq!(account.zoom, 110 + index as u16 * 10);
+            assert_eq!(account.muted, index % 2 == 1);
+        }
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn migration_and_all_nonempty_subsets() {
+        for explicit in ["", "active=1,4,2,3\n", "active=1,4\n"] {
+            let file = fixture(&format!("2{}{}", &LEGACY[1..], explicit));
+            let mut preferences = Preferences::load(file.clone());
+            assert_eq!(
+                preferences.active,
+                if explicit.is_empty() {
+                    vec![0, 1]
+                } else {
+                    vec![0, 3]
+                }
+            );
+            for mask in 1..16 {
+                preferences.active = (0..4).filter(|index| mask & (1 << index) != 0).collect();
+                preferences.count = preferences.active.len();
+                preferences.save().unwrap();
+                assert_eq!(Preferences::load(file.clone()).active, preferences.active);
+                if preferences.count == 1 {
+                    preferences.toggle(preferences.active[0]);
+                    assert_eq!(preferences.count, 1);
+                }
+            }
+            preferences.active = vec![0, 3];
+            preferences.set_count(3);
+            assert_eq!(preferences.active, [0, 3, 1]);
+            fs::remove_file(file).unwrap();
+        }
+    }
+
+    #[test]
+    fn fps_defaults_to_light_and_round_trips() {
+        let file = fixture(LEGACY);
+        let mut preferences = Preferences::load(file.clone());
+        assert_eq!(preferences.fps, 30);
+        for fps in [0, 60, 30] {
+            preferences.fps = fps;
+            preferences.save().unwrap();
+            let reloaded = Preferences::load(file.clone());
+            assert_eq!(reloaded.fps, fps);
+            assert_eq!(reloaded.active, preferences.active);
+        }
+        assert_eq!(parse_fps("999"), 30);
+        assert_eq!(parse_fps("x"), 30);
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn invalid_duplicate_and_empty_selections_are_bounded() {
+        assert_eq!(parse_active("4,4,0,5,no,1"), [3, 0]);
+        assert_eq!(parse_active(""), [0]);
+        assert_eq!(parse_active("0,5,no"), [0]);
+        let file = fixture(&format!("{LEGACY}active=\n"));
+        assert_eq!(Preferences::load(file.clone()).visible_indices(), [0]);
+        fs::remove_file(file).unwrap();
     }
 }

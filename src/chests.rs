@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::{cell::Cell, str::FromStr};
 
 pub const SCRIPT: &str = include_str!("chests.js");
 const TYPES: [&str; 6] = [
@@ -11,14 +11,15 @@ const TYPES: [&str; 6] = [
 ];
 pub type Counts = [u32; TYPES.len()];
 
+/// Last numbers a page script returned, ignoring answers from before a navigation.
 #[derive(Default)]
-pub struct Reading {
-    pub counts: Cell<Option<Counts>>,
+pub struct Reading<V: Copy = u32, const N: usize = 6> {
+    pub counts: Cell<Option<[V; N]>>,
     pending: Cell<bool>,
     generation: Cell<u64>,
 }
 
-impl Reading {
+impl<V: Copy + FromStr, const N: usize> Reading<V, N> {
     pub fn invalidate(&self) {
         self.counts.set(None);
         self.generation.set(self.generation.get().wrapping_add(1));
@@ -37,7 +38,7 @@ impl Reading {
                 let values = value
                     .split(',')
                     .map(str::parse)
-                    .collect::<Result<Vec<_>, _>>()
+                    .collect::<Result<Vec<V>, _>>()
                     .ok()?;
                 values.try_into().ok()
             });
@@ -83,21 +84,26 @@ impl Summary {
         }
     }
 
+    #[cfg(test)]
     pub fn details(&self, readings: &[Option<Counts>]) -> String {
+        self.details_for(readings, &(0..readings.len()).collect::<Vec<_>>())
+    }
+
+    pub fn details_for(&self, readings: &[Option<Counts>], indices: &[usize]) -> String {
         let mut lines = vec![self.label(), String::new()];
         for (index, counts) in readings.iter().enumerate() {
             let value = counts.map_or_else(
                 || "indisponível".into(),
                 |counts| describe(&counts.map(u64::from)),
             );
-            lines.push(format!("Conta {}: {value}", index + 1));
+            lines.push(format!("Conta {}: {value}", indices[index] + 1));
         }
         if self.covered > 0 {
             lines.push(String::new());
             lines.push(format!("Por tipo: {}", describe(&self.total)));
         }
         lines.push(String::new());
-        lines.push("Abra a aba Baús do jogo em cada conta para atualizar a leitura.".into());
+        lines.push("Contagem do último salvamento do jogo. Os Baús Divinos só entram com a aba Baús aberta na conta.".into());
         lines.join("\n")
     }
 }
@@ -133,7 +139,7 @@ mod tests {
 
     #[test]
     fn ignores_results_from_before_navigation() {
-        let reading = Reading::default();
+        let reading = Reading::<u32, 6>::default();
         let old = reading.start().unwrap();
         reading.invalidate();
         let current = reading.start().unwrap();
@@ -144,5 +150,19 @@ mod tests {
         assert_eq!(reading.counts.get(), Some([1, 0, 0, 0, 0, 0]));
         reading.finish(reading.start().unwrap(), Some("null"));
         assert_eq!(reading.counts.get(), None);
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn details_keep_original_account_numbers() {
+        let readings = [None, None];
+        let details = Summary::of(&readings).details_for(&readings, &[0, 3]);
+        assert!(details.contains("Conta 1:") && details.contains("Conta 4:"));
+        assert!(!details.contains("Conta 2:") && !details.contains("Conta 3:"));
+        assert!(Summary::of(&readings).label().contains("0/2"));
     }
 }

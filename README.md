@@ -1,5 +1,11 @@
 # Valor Idle Hub
 
+## VPS Linux com interface no seu computador
+
+O módulo independente [linux/](linux/README.md) executa quatro Chromium na VPS, com perfis persistentes e painel web com 1/2/4 sessões, foco e reconexão. O acesso é por túnel SSH; login e jogo continuam manuais. Consulte os requisitos, os limites e os comandos de instalação no guia antes de iniciar em uma VPS com outros serviços.
+
+Para iniciar separadamente no Windows: [iniciar-local.ps1](iniciar-local.ps1) abre o aplicativo local; [iniciar-vps.ps1](iniciar-vps.ps1) abre somente o túnel e a interface remota, usando `VPS_HOST`, `VPS_USER`, `VPS_PORT` e `VPS_KEY_PATH`. Os perfis locais e da VPS permanecem independentes. Veja a configuração no [guia Linux](linux/README.md#duas-inicializações-no-windows).
+
 ![Ícone do Valor Idle Hub](assets/valor-idle-hub.png)
 
 Aplicativo Windows para abrir até quatro contas do Valor Idle em uma única janela. Cada conta usa um perfil próprio do WebView2, então cookies, login e `localStorage` ficam isolados em:
@@ -11,7 +17,30 @@ Aplicativo Windows para abrir até quatro contas do Valor Idle em uma única jan
 %LOCALAPPDATA%\ValorIdleHub\conta-4
 ```
 
-O hub não automatiza o jogo: o login e as ações continuam manuais dentro de cada painel.
+O hub não joga por você: o login e as ações continuam manuais dentro de cada painel.
+
+## Uso de CPU: FPS e Economia
+
+O jogo desenha na frequência do monitor. Num monitor de 180 Hz com quatro contas, isso ocupou cerca de 6 núcleos num Ryzen 5 5600G. O hub limita o desenho a **30 FPS** por padrão.
+
+- **FPS:** escolha 30, 60 ou sem limite. A troca reabre as quatro contas, mantendo o login. O limite usa a opção `--fake-vsync-rate` do Chromium, que não é documentada e pode mudar em versões futuras do WebView2. Nada é injetado no jogo, e os timers da página continuam no ritmo normal.
+- **Economia:** aciona o botão "Economia" do próprio jogo em todas as contas, só nas ocultas ou em nenhuma. Nesse modo o jogo não desenha a luta, só um relatório.
+
+Medição na tela inicial pública, uma janela de 950x500: 0,96 a 1,01 núcleo sem limite, 0,32 com 60 FPS (uma leitura) e 0,15 a 0,19 com 30 FPS. Falta medir com as contas reais.
+
+## Status, resumo e Otimizador
+
+- **Linha de status:** com o jogo aberto e logado, cada painel mostra fase, EXP/min, ouro e itens no lugar do endereço. Avisos aparecem na frente: conta sem salvar há mais de 3 minutos, inventário ou vagas de heróis acima de 95% e VIP acabando em menos de 24 h.
+- **Resumo:** mostra as quatro contas de uma vez, inclusive as ocultas, com o ouro somado.
+- **Otimizador:** abre a extensão [Otimizador para Valor Idle](https://chromewebstore.google.com/detail/otimizador-para-valor-idl/bofnbamnleojaceeaboggidnideieeio) na conta em foco, ou na primeira visível. Também está no menu de cada painel e no atalho `Alt+O`.
+
+A extensão é de terceiros, não é oficial do jogo e não vem com o hub. Instale-a no Edge ou no Chrome deste computador; ao abrir, o hub copia a versão mais nova encontrada para `%LOCALAPPDATA%\ValorIdleHub\otimizador` e a carrega nas quatro contas.
+
+O status e o resumo só leem o save que o jogo grava no próprio navegador, mais ou menos a cada 30 segundos. Nada é enviado para fora nem alterado. O formato do save é interno do jogo e pode mudar.
+
+## Modo econômico opcional
+
+Uma compilação com suporte a `--economico` pode ser iniciada por `iniciar-local.ps1 -Economico`. Ela solicita movimento reduzido, simplifica efeitos cosméticos e pede menos memória apenas para painéis ocultos, sem suspender scripts ou conexões. Há também um preset econômico para Linux. Consulte [ativação, reversão, baseline e limitações](docs/MODO-ECONOMICO.md). Ainda não há economia medida com as contas reais após a mudança; feche o hub atual manualmente antes de testar a nova compilação.
 
 ## Usar uma versão pronta (recomendado)
 
@@ -99,9 +128,9 @@ Não apague as pastas `conta-1` a `conta-4` se quiser preservar os logins salvos
 
 A rota muda somente para o painel escolhido e o perfil é preservado. O hub inicia novas execuções em conexão direta. Usuário e senha de proxy não são aceitos no campo.
 
-## Baús e resumo
+## Baús
 
-Abra a aba **Baús** dentro de cada conta. O resumo do hub informa quantas contas entraram no cálculo. Uma conta pode ficar indisponível se a aba estiver fechada, a leitura estiver incompleta ou o jogo mostrar uma quantidade abreviada.
+O botão **Baús** soma os baús das contas visíveis a partir do último salvamento do jogo, sem precisar abrir nenhuma aba. Com a aba Baús aberta, a contagem é lida da tela e inclui os Baús Divinos, que não ficam no save.
 
 ## Dados locais e solução de problemas
 
@@ -118,4 +147,4 @@ cargo fmt --check
 cargo +stable-x86_64-pc-windows-gnu test --locked --release --target x86_64-pc-windows-gnu
 ```
 
-O projeto usa Rust, `windows` e `webview2-com`. O diretório `tasks/` registra decisões, testes e limitações do desenvolvimento.
+O projeto usa Rust, `windows` e `webview2-com`. O diretório `tasks/` registra parte das decisões, testes e limitações do desenvolvimento.

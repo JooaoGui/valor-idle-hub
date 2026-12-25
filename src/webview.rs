@@ -1,5 +1,9 @@
-use crate::{chests, AppResult};
-use std::{env, io, path::PathBuf, rc::Rc, sync::mpsc};
+use crate::{
+    chests,
+    status::{self, Status},
+    AppResult,
+};
+use std::{env, io, path::PathBuf, rc::Rc, str::FromStr, sync::mpsc};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
     ICoreWebView2Controller2, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
@@ -20,11 +24,70 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
 
 pub const GAME_URL: &str = "https://valoridle.com.br/";
 
-pub struct Panel(ICoreWebView2Controller, Rc<chests::Reading>);
+#[cfg(feature = "diagnostico")]
+mod diagnostico {
+    use super::*;
+    use std::{fs::OpenOptions, io::Write, time::SystemTime};
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+    use webview2_com::WebResourceResponseReceivedEventHandler;
+
+    pub fn attach(
+        controller: &ICoreWebView2Controller,
+        environment: &ICoreWebView2Environment,
+        account: usize,
+    ) -> AppResult<()> {
+        let folder = PathBuf::from(
+            env::var_os("LOCALAPPDATA")
+                .ok_or_else(|| io::Error::other("LOCALAPPDATA indisponível para o diagnóstico"))?,
+        )
+        .join("ValorIdleHub");
+        let mut log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join("diagnostico.txt"))?;
+        unsafe {
+            let mut version = PWSTR::null();
+            environment.BrowserVersionString(&mut version)?;
+            writeln!(
+                log,
+                "Painel {} | WebView2 {}",
+                account,
+                CoTaskMemPWSTR::from(version)
+            )?;
+            let webview = controller.CoreWebView2()?.cast::<ICoreWebView2_2>()?;
+            let mut token = 0;
+            webview.add_WebResourceResponseReceived(
+                &WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut status = 0;
+                        args.Response()?.StatusCode(&mut status)?;
+                        if status >= 400 {
+                            let seconds = SystemTime::UNIX_EPOCH
+                                .elapsed()
+                                .unwrap_or_default()
+                                .as_secs();
+                            let _ =
+                                writeln!(&log, "{seconds} | Painel {} | HTTP {status}", account);
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub struct Panel(
+    ICoreWebView2Controller,
+    Rc<chests::Reading>,
+    Rc<status::Raw>,
+);
 
 impl Panel {
-    pub fn open(window: HWND, account: usize, proxy: Option<&str>) -> AppResult<Self> {
-        let environment = create_environment(account, proxy)?;
+    pub fn open(window: HWND, account: usize, proxy: Option<&str>, fps: u16) -> AppResult<Self> {
+        let environment = create_environment(account, proxy, fps)?;
         let (sender, receiver) = mpsc::channel();
         let completed = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |status, controller| {
@@ -43,7 +106,12 @@ impl Panel {
                 });
             }
         }
-        Ok(Self(controller, Rc::default()))
+        #[cfg(feature = "diagnostico")]
+        diagnostico::attach(&controller, &environment, account)?;
+        let webview = unsafe { controller.CoreWebView2()? };
+        crate::economy::install_visuals(&webview);
+        crate::extension::install(&webview);
+        Ok(Self(controller, Rc::default(), Rc::default()))
     }
 
     pub fn close_for_route_change(self) -> Result<()> {
@@ -61,11 +129,22 @@ impl Panel {
 
     pub fn show(&self, bounds: Option<RECT>) -> Result<()> {
         unsafe {
-            if let Some(bounds) = bounds {
-                self.0.SetBounds(bounds)?;
-                self.0.NotifyParentWindowPositionChanged()?;
+            if crate::economy::enabled() {
+                if let Ok(webview) = self.0.CoreWebView2() {
+                    crate::economy::visibility_changed(&webview, bounds.is_some());
+                }
             }
-            self.0.SetIsVisible(bounds.is_some())
+            // Keep background documents rendering; hiding the controller pauses RAF.
+            // Place unselected panels outside the client area without changing the page.
+            let presentation = bounds.unwrap_or(RECT {
+                left: -4096,
+                top: -4096,
+                right: -3072,
+                bottom: -3328,
+            });
+            self.0.SetBounds(presentation)?;
+            self.0.NotifyParentWindowPositionChanged()?;
+            self.0.SetIsVisible(true)
         }
     }
 
@@ -75,9 +154,11 @@ impl Panel {
             webview.Settings()?.SetIsZoomControlEnabled(false)?;
             let mut token = 0;
             let reading = Rc::clone(&self.1);
+            let status = Rc::clone(&self.2);
             webview.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, _| {
                     reading.invalidate();
+                    status.invalidate();
                     SetWindowTextW(address, w!("Carregando…"))
                 })),
                 &mut token,
@@ -141,31 +222,81 @@ impl Panel {
     }
 
     pub fn chest_counts(&self) -> Option<chests::Counts> {
-        self.1.counts.get()
+        self.1
+            .counts
+            .get()
+            .or_else(|| self.status().map(|status| status.chest_counts()))
+    }
+
+    pub fn status(&self) -> Option<Status> {
+        self.2.counts.get().map(Status::from)
+    }
+
+    /// Opens or closes the extension window through its own button.
+    pub fn toggle_optimizer(&self, address: HWND) -> Result<()> {
+        let completed = ExecuteScriptCompletedHandler::create(Box::new(move |_, value| {
+            if value != "true" {
+                let text =
+                    w!("O Otimizador ainda não carregou nesta conta. Recarregue e tente de novo.");
+                unsafe { SetWindowTextW(address, text)? };
+            }
+            Ok(())
+        }));
+        let script = w!("(() => { const b = document.getElementById('vo-otimizador-btn'); b?.click(); return !!b; })()");
+        unsafe { self.0.CoreWebView2()?.ExecuteScript(script, &completed) }
+    }
+
+    fn on_game(webview: &ICoreWebView2) -> Result<bool> {
+        let mut source = PWSTR::null();
+        unsafe { webview.Source(&mut source)? };
+        Ok(CoTaskMemPWSTR::from(source)
+            .to_string()
+            .starts_with(GAME_URL))
+    }
+
+    /// Presses the game's own "Economia" button when it is not in the wanted state.
+    pub fn set_game_economy(&self, on: bool) -> Result<()> {
+        let webview = unsafe { self.0.CoreWebView2()? };
+        if !Self::on_game(&webview)? {
+            return Ok(());
+        }
+        let script = format!(
+            "(() => {{ const b = document.querySelector('#hudEco'); \
+             if (b && b.classList.contains('on') !== {on}) b.click(); }})()"
+        );
+        let completed = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe { webview.ExecuteScript(&HSTRING::from(script), &completed) }
     }
 
     pub fn read_chests(&self) -> Result<()> {
+        self.read(&self.1, chests::SCRIPT)
+    }
+
+    pub fn read_status(&self) -> Result<()> {
+        self.read(&self.2, status::SCRIPT)
+    }
+
+    fn read<V: Copy + FromStr + 'static, const N: usize>(
+        &self,
+        target: &Rc<chests::Reading<V, N>>,
+        script: &str,
+    ) -> Result<()> {
         let webview = unsafe { self.0.CoreWebView2()? };
-        let mut source = PWSTR::null();
-        unsafe { webview.Source(&mut source)? };
-        if !CoTaskMemPWSTR::from(source)
-            .to_string()
-            .starts_with(GAME_URL)
-        {
-            self.1.invalidate();
+        if !Self::on_game(&webview)? {
+            target.invalidate();
             return Ok(());
         }
-        let Some(generation) = self.1.start() else {
+        let Some(generation) = target.start() else {
             return Ok(());
         };
-        let reading = Rc::clone(&self.1);
+        let reading = Rc::clone(target);
         let completed = ExecuteScriptCompletedHandler::create(Box::new(move |status, value| {
             reading.finish(generation, status.is_ok().then_some(value.as_str()));
             Ok(())
         }));
-        let result = unsafe { webview.ExecuteScript(&HSTRING::from(chests::SCRIPT), &completed) };
+        let result = unsafe { webview.ExecuteScript(&HSTRING::from(script), &completed) };
         if result.is_err() {
-            self.1.finish(generation, None);
+            target.finish(generation, None);
         }
         result
     }
@@ -212,6 +343,7 @@ impl Panel {
 
     pub fn clear_session(&self, address: HWND) -> Result<()> {
         self.1.invalidate();
+        self.2.invalidate();
         unsafe {
             let webview = self.0.CoreWebView2()?;
             let profile = webview.cast::<ICoreWebView2_13>()?.Profile()?;
@@ -252,7 +384,11 @@ pub fn data_root() -> AppResult<PathBuf> {
     Ok(PathBuf::from(local_data).join("ValorIdleHub"))
 }
 
-fn create_environment(account: usize, proxy: Option<&str>) -> AppResult<ICoreWebView2Environment> {
+fn create_environment(
+    account: usize,
+    proxy: Option<&str>,
+    fps: u16,
+) -> AppResult<ICoreWebView2Environment> {
     let profile_dir = data_root()?.join(format!("conta-{account}"));
     std::fs::create_dir_all(&profile_dir)?;
     let profile_dir = HSTRING::from(profile_dir.as_os_str());
@@ -264,12 +400,10 @@ fn create_environment(account: usize, proxy: Option<&str>) -> AppResult<ICoreWeb
         },
     ));
     let options = CoreWebView2EnvironmentOptions::default();
-    let arguments = match proxy {
-        Some(proxy) => format!("--proxy-server={proxy}"),
-        None => "--no-proxy-server".into(),
-    };
+    let arguments = crate::economy::browser_arguments(proxy, crate::economy::enabled(), fps);
     unsafe {
         options.set_additional_browser_arguments(arguments);
+        options.set_are_browser_extensions_enabled(crate::extension::folder().is_some());
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             &profile_dir,

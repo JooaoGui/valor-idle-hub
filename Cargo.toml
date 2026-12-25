@@ -3,6 +3,9 @@ name = "valor-idle-hub"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+diagnostico = []
+
 [dependencies]
 webview2-com = "0.39.1"
 windows = { version = "0.62", features = [

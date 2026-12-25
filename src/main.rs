@@ -1,23 +1,26 @@
 #![windows_subsystem = "windows"]
 
 mod chests;
+mod economy;
+mod extension;
 mod layout;
+mod status;
 mod theme;
 mod ui;
 mod webview;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use windows::core::{w, Error, PCWSTR, Result, HSTRING};
+use windows::core::{w, Error, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
-    LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage,
-    CW_USEDEFAULT, IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED, SW_SHOWMAXIMIZED,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE, WM_SIZE, WM_TIMER,
-    WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow,
+    TranslateMessage, CW_USEDEFAULT, IDC_ARROW, MB_ICONERROR, MINMAXINFO, MSG, SIZE_MINIMIZED,
+    SW_SHOWMAXIMIZED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOVE,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 
 type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -145,7 +148,7 @@ extern "system" fn window_proc(
         WM_CLOSE if current_hub().is_some_and(|hub| hub.changing_route()) => LRESULT(0),
         WM_TIMER if wparam.0 == ui::CHEST_TIMER => {
             if let Some(hub) = current_hub() {
-                hub.refresh_chests();
+                hub.refresh();
             }
             LRESULT(0)
         }
