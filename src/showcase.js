@@ -48,6 +48,8 @@
         `);
         const art = element("img", "");
         art.alt = "";
+        // Pixel art cresce sem borrar; imagem maior que o espaço encolhe com suavização.
+        art.onload = () => { art.style.imageRendering = art.naturalHeight > 132 ? "auto" : "pixelated"; };
         card.append(style, art, element("div", "vh-n"));
     }
     if (report.nextElementSibling !== card) report.after(card);

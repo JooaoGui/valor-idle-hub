@@ -6,7 +6,7 @@ use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
 
-use crate::AppResult;
+use crate::{layout::ACCOUNT_COUNT, AppResult};
 
 pub const SCRIPT: &str = include_str!("showcase.js");
 const DEFAULT: &[u8] = include_bytes!("../assets/economia.gif");
@@ -17,14 +17,20 @@ pub struct Art {
     pub uri: String,
 }
 
-fn file() -> AppResult<PathBuf> {
-    Ok(crate::webview::data_root()?.join("economia.img"))
+/// `None` is the picture shared by every account without one of its own.
+fn file(account: Option<usize>) -> AppResult<PathBuf> {
+    let name = match account {
+        Some(index) => format!("economia-{}.img", index + 1),
+        None => "economia.img".into(),
+    };
+    Ok(crate::webview::data_root()?.join(name))
 }
 
 impl Art {
     /// A missing or damaged picture falls back to the bundled one.
-    pub fn load(version: u32) -> Self {
-        let uri = file().and_then(|path| read(&path)).map_or_else(
+    pub fn load(account: usize, version: u32) -> Self {
+        let stored = |owner| file(owner).and_then(|path| read(&path));
+        let uri = stored(Some(account)).or_else(|_| stored(None)).map_or_else(
             |_| data_uri("image/gif", DEFAULT),
             |(kind, bytes)| data_uri(kind, &bytes),
         );
@@ -32,18 +38,30 @@ impl Art {
     }
 }
 
-pub fn choose(source: &Path) -> AppResult<()> {
+/// A picture for every account replaces the individual ones.
+pub fn choose(source: &Path, account: Option<usize>) -> AppResult<()> {
     // Writing the bytes, unlike a copy, does not inherit a read-only attribute.
     let (_, bytes) = read(source)?;
-    fs::write(file()?, bytes)?;
+    if account.is_none() {
+        reset(None)?;
+    }
+    fs::write(file(account)?, bytes)?;
     Ok(())
 }
 
-pub fn reset() -> AppResult<()> {
-    match fs::remove_file(file()?) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
+/// Forgets one account's picture, or all of them with `None`.
+pub fn reset(account: Option<usize>) -> AppResult<()> {
+    let owners = match account {
+        Some(_) => vec![account],
+        None => (0..ACCOUNT_COUNT).map(Some).chain([None]).collect(),
+    };
+    for owner in owners {
+        match fs::remove_file(file(owner)?) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 pub fn pick(owner: HWND) -> Option<PathBuf> {

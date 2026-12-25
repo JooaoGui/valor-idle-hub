@@ -388,7 +388,7 @@ pub struct Hub {
     focus: Cell<Option<usize>>,
     changing_route: Cell<bool>,
     ticks: Cell<u32>,
-    art: RefCell<Rc<Art>>,
+    arts: RefCell<[Rc<Art>; ACCOUNT_COUNT]>,
 }
 
 impl Hub {
@@ -435,7 +435,7 @@ impl Hub {
             focus: Cell::new(None),
             changing_route: Cell::new(false),
             ticks: Cell::new(0),
-            art: RefCell::new(Rc::new(Art::load(1))),
+            arts: RefCell::new(load_arts(1)),
         };
         hub.update_toolbar()?;
         hub.update_chest_summary()?;
@@ -529,19 +529,32 @@ impl Hub {
     }
 
     fn update_showcase(&self) {
-        let art = self
-            .preferences
-            .borrow()
-            .showcase
-            .then(|| Rc::clone(&self.art.borrow()));
-        for pane in &self.panels {
-            let _ = pane.with_panel(|panel| panel.show_economy(art.as_ref()));
+        let enabled = self.preferences.borrow().showcase;
+        for (pane, art) in self.panels.iter().zip(self.arts.borrow().iter()) {
+            let _ = pane.with_panel(|panel| panel.show_economy(enabled.then_some(art)));
         }
     }
 
-    fn reload_art(&self) {
-        let version = self.art.borrow().version + 1;
-        self.art.replace(Rc::new(Art::load(version)));
+    fn reload_art(&self) -> AppResult<()> {
+        let version = self.arts.borrow()[0].version + 1;
+        self.arts.replace(load_arts(version));
+        let mut preferences = self.preferences.borrow_mut();
+        preferences.showcase = true;
+        preferences.save()?;
+        drop(preferences);
+        self.update_showcase();
+        Ok(())
+    }
+
+    fn pick_art(&self, account: Option<usize>) -> AppResult<()> {
+        let Some(source) = showcase::pick(self.window) else {
+            return Ok(());
+        };
+        if let Err(error) = showcase::choose(&source, account) {
+            self.inform(&error.to_string(), w!("Imagem da economia"));
+            return Ok(());
+        }
+        self.reload_art()
     }
 
     pub fn exit_focus(&self) -> Result<()> {
@@ -662,32 +675,18 @@ impl Hub {
                         (ECONOMY_ALL, "Ligar em todas as contas"),
                         (ECONOMY_HIDDEN, "Ligar só nas contas ocultas"),
                         (ECONOMY_OFF, "Desligar em todas"),
-                        (SCREEN_IMAGE, "Escolher imagem ou GIF da tela..."),
-                        (SCREEN_DEFAULT, "Usar o fantasminha padrão"),
+                        (SCREEN_IMAGE, "Escolher imagem ou GIF para todas..."),
+                        (SCREEN_DEFAULT, "Usar o fantasminha padrão em todas"),
                         (SCREEN_TOGGLE, screen),
                     ],
                 )? {
                     self.command(choice, 0)?;
                 }
             }
-            SCREEN_IMAGE | SCREEN_DEFAULT => {
-                if id == SCREEN_DEFAULT {
-                    showcase::reset()?;
-                } else {
-                    let Some(source) = showcase::pick(self.window) else {
-                        return Ok(());
-                    };
-                    if let Err(error) = showcase::choose(&source) {
-                        self.inform(&error.to_string(), w!("Imagem da economia"));
-                        return Ok(());
-                    }
-                }
-                self.reload_art();
-                let mut preferences = self.preferences.borrow_mut();
-                preferences.showcase = true;
-                preferences.save()?;
-                drop(preferences);
-                self.update_showcase();
+            SCREEN_IMAGE => self.pick_art(None)?,
+            SCREEN_DEFAULT => {
+                showcase::reset(None)?;
+                self.reload_art()?;
             }
             SCREEN_TOGGLE => {
                 let mut preferences = self.preferences.borrow_mut();
@@ -847,6 +846,8 @@ impl Hub {
                         (8, &route),
                         (9, "IP local (conexão direta)"),
                         (10, "Abrir/fechar Otimizador"),
+                        (11, "Imagem da economia desta conta..."),
+                        (12, "Usar a imagem geral nesta conta"),
                     ],
                 )?;
                 match selected {
@@ -889,6 +890,11 @@ impl Hub {
                     }
                     Some(9) => self.change_route(index, None)?,
                     Some(10) => self.open_optimizer(index)?,
+                    Some(11) => self.pick_art(Some(index))?,
+                    Some(12) => {
+                        showcase::reset(Some(index))?;
+                        self.reload_art()?;
+                    }
                     _ => {}
                 }
             }
@@ -1094,6 +1100,10 @@ fn place(child: HWND, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
         )
     }
+}
+
+fn load_arts(version: u32) -> [Rc<Art>; ACCOUNT_COUNT] {
+    std::array::from_fn(|account| Rc::new(Art::load(account, version)))
 }
 
 fn window_text(child: HWND) -> String {

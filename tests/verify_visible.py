@@ -158,6 +158,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
     picture = data / 'economia.img'
     image = (project / 'assets/valor-idle-hub.png').read_bytes()
     picture.write_bytes(image + bytes(4 * 1024 * 1024 - len(image)))
+    own = data / 'economia-2.img'
+    shutil.copyfile(project / 'assets/economia.gif', own)
+    width = lambda i: 40 if i == 2 else 736
     args = [str(out / f'{binary}.exe')]
     with subprocess.Popen(args, env=env) as app:
         windows = []
@@ -254,16 +257,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
                 print('PULADO: extensao nao instalada no Edge.', flush=True)
             card = lambda i: reports[str(i)][8]
             numbers = 'EXP/min 12,5K Ouro 1,2M Ouro/hora 90K Fase Pesadelo 2-3 Itens 180/250 Heróis 2/200 Baús 7 VIP 29 dias'.replace('90K', '90,0K')
-            wait_for(lambda: all(card(i).startswith('false|736|true|') for i in range(1, 5)), 'Cartao nao montado')
+            wait_for(lambda: all(card(i).startswith(f'false|{width(i)}|true|') for i in range(1, 5)), 'Cartao nao montado')
             command(29)
-            wait_for(lambda: all(card(i) == 'true|736|false|' + numbers for i in range(1, 5)), 'Tela da economia incorreta')
+            wait_for(lambda: all(card(i) == f'true|{width(i)}|false|' + numbers for i in range(1, 5)), 'Tela da economia incorreta')
             command(36)
             wait_for(lambda: all(card(i) == '' for i in range(1, 5)), 'Tela original nao voltou')
             command(36)
-            wait_for(lambda: all(card(i).startswith('true|736|') for i in range(1, 5)), 'Tela personalizada nao voltou')
+            wait_for(lambda: all(card(i).startswith(f'true|{width(i)}|') for i in range(1, 5)), 'Tela personalizada nao voltou')
             command(35)
             wait_for(lambda: all(card(i).startswith('true|40|') for i in range(1, 5)), 'Imagem padrao nao voltou')
-            assert not picture.exists()
+            assert not picture.exists() and not own.exists()
             command(31)
             wait_for(lambda: all(card(i).startswith('false|') for i in range(1, 5)), 'Cartao continua fora da economia')
             print('PASSOU: tela da economia com numeros e imagem; alterna e volta ao padrao.', flush=True)

@@ -38,7 +38,7 @@ A extensão é de terceiros, não é oficial do jogo e não vem com o hub. Insta
 
 ### Tela da Economia
 
-Com a Economia ligada, o hub troca a lista de heróis por um cartão com EXP/min, ouro, ouro por hora, fase, itens, heróis, baús e VIP, ao lado de uma imagem animada. No menu **Economia** dá para escolher um GIF, PNG, WebP ou JPG do computador (até 4 MB), voltar ao fantasminha padrão ou usar a tela original do jogo. A imagem escolhida fica só em `%LOCALAPPDATA%\ValorIdleHub\economia.img`.
+Com a Economia ligada, o hub troca a lista de heróis por um cartão com EXP/min, ouro, ouro por hora, fase, itens, heróis, baús e VIP, ao lado de uma imagem animada. No menu **Economia** dá para escolher um GIF, PNG, WebP ou JPG do computador (até 4 MB), voltar ao fantasminha padrão ou usar a tela original do jogo. Para uma imagem diferente em cada conta, use o menu do painel. As imagens escolhidas ficam só em `%LOCALAPPDATA%\ValorIdleHub`.
 
 O status e o resumo só leem o save que o jogo grava no próprio navegador, mais ou menos a cada 30 segundos. Nada é enviado para fora nem alterado. O formato do save é interno do jogo e pode mudar.
 
