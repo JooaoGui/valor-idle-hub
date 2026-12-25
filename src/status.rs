@@ -104,6 +104,7 @@ impl Status {
             ("Ouro", short(self.gold)),
             ("Ouro/hora", short(self.gold_hour)),
             ("Fase", stage(self.stage)),
+            ("Recorde", stage(self.best)),
             ("Itens", format!("{}/{}", self.items, self.item_cap)),
             ("Heróis", format!("{}/{}", self.heroes, self.hero_cap)),
             ("Baús", short(chests)),

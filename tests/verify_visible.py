@@ -256,7 +256,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as direct:
             else:
                 print('PULADO: extensao nao instalada no Edge.', flush=True)
             card = lambda i: reports[str(i)][8]
-            numbers = 'EXP/min 12,5K Ouro 1,2M Ouro/hora 90K Fase Pesadelo 2-3 Itens 180/250 Heróis 2/200 Baús 7 VIP 29 dias'.replace('90K', '90,0K')
+            numbers = 'EXP/min 12,5K Ouro 1,2M Ouro/hora 90K Fase Pesadelo 2-3 Recorde Pesadelo 20-10 Itens 180/250 Heróis 2/200 Baús 7 VIP 29 dias'.replace('90K', '90,0K')
             wait_for(lambda: all(card(i).startswith(f'false|{width(i)}|true|') for i in range(1, 5)), 'Cartao nao montado')
             command(29)
             wait_for(lambda: all(card(i) == f'true|{width(i)}|false|' + numbers for i in range(1, 5)), 'Tela da economia incorreta')

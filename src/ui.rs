@@ -347,20 +347,26 @@ impl PanelControls {
         let left = rectangle.left;
         let top = rectangle.top;
         let width = rectangle.right - left;
-        place(self.number, left + 4, top + 5, 58, 20)?;
-        place(self.name, left + 64, top + 2, width - 64, 24)?;
         let actions = [
-            (self.reload, 74),
-            (self.mute, 60),
+            (self.reload, 84),
+            (self.mute, 64),
             (self.focus, 55),
             (self.options, 66),
         ];
         let actions_width = actions.iter().map(|(_, width)| width + 3).sum::<i32>();
-        let address_width = (width - actions_width - 3).max(0);
-        place(self.address, left, top + 30, address_width, 24)?;
-        let mut x = left + address_width + 3;
+        // The status line gets a row of its own whenever the name and buttons fit side by side.
+        let wide = width >= actions_width + 160;
+        let (name_width, status_width, actions_top) = if wide {
+            (width - 64 - actions_width - 3, width, top + 1)
+        } else {
+            (width - 64, width - actions_width - 3, top + 29)
+        };
+        place(self.number, left + 4, top + 5, 58, 20)?;
+        place(self.name, left + 64, top + 5, name_width, 20)?;
+        place(self.address, left - 3, top + 33, status_width, 20)?;
+        let mut x = left + width - actions_width + 3;
         for (button, width) in actions {
-            place(button, x, top + 29, width, 25)?;
+            place(button, x, actions_top, width, 25)?;
             x += width + 3;
         }
         let header_height = if self.editing_proxy.get() {
@@ -401,7 +407,7 @@ impl Hub {
             (button(window, "4 painéis", FOUR)?, 64),
             (button(window, "+", MORE)?, 30),
             (button(window, "Colunas", COLUMNS)?, 98),
-            (button(window, "Silenciar todos", MUTE_ALL)?, 108),
+            (button(window, "Silenciar todos", MUTE_ALL)?, 124),
             (button(window, GAME_URL, GAME)?, 168),
             (button(window, "Exibir contas", VISIBLE)?, 115),
             (button(window, "FPS", FPS)?, 98),
@@ -463,9 +469,12 @@ impl Hub {
         place(self.chests, summary_x, summary_y, 245, 28)?;
         let toolbar_height = summary_y + 38;
         let preferences = self.preferences.borrow();
+        // Accounts keep their numeric order on screen, whatever the order they were shown in.
+        let mut shown = preferences.visible_indices().to_vec();
+        shown.sort_unstable();
         let bounds = layout::panel_bounds(
             self.window,
-            preferences.visible_indices(),
+            &shown,
             preferences.columns,
             self.focus.get(),
             toolbar_height,
